@@ -1,0 +1,25 @@
+[package]
+name = "postlite-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lightweight, offline-first Windows API client with Postman compatibility and automated Evidence Studio"
+
+[lib]
+name = "postlite_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.1", features = [] }
+
+[dependencies]
+postlite-core = { path = "../crates/postlite-core" }
+tauri = { version = "2.4", features = [] }
+tauri-plugin-clipboard-manager = "2.2"
+tauri-plugin-dialog = "2.2"
+tauri-plugin-fs = "2.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["full"] }
+dirs = "5.0"
+chrono = "0.4"

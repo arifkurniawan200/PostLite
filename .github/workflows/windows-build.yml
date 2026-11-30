@@ -1,0 +1,55 @@
+name: Windows Build & Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-core-and-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install
+      - run: pnpm build
+      - run: cargo test -p postlite-core
+
+  build-windows:
+    needs: test-core-and-frontend
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install
+      - name: Build Tauri NSIS Installer & Portable Binary
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --bundles nsis
+      - name: Upload Portable Executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: PostLite-Windows-Portable
+          path: target/release/postlite-app.exe
+      - name: Upload NSIS Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: PostLite-Windows-Installer
+          path: target/release/bundle/nsis/*.exe

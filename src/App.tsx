@@ -1,0 +1,376 @@
+import { useEffect } from "react";
+import {
+  Download,
+  FileCheck2,
+  Moon,
+  PanelLeft,
+  Plus,
+  Save,
+  Send,
+  Sun,
+  Upload,
+  X,
+} from "lucide-react";
+import { useAppStore } from "@/stores/appStore";
+import type { HttpMethod } from "@/types/postlite";
+import { Sidebar } from "@/components/sidebar/Sidebar";
+import { RequestPane } from "@/components/request/RequestPane";
+import { ResponsePane } from "@/components/response/ResponsePane";
+import { ImportExportModal } from "@/components/modals/ImportExportModal";
+import { EvidenceStudioModal } from "@/components/evidence/EvidenceStudioModal";
+import { CommandPalette } from "@/components/modals/CommandPalette";
+import { parseCurlCommand } from "@/lib/ipc";
+
+const METHODS: HttpMethod[] = [
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+];
+
+const METHOD_COLORS: Record<HttpMethod, string> = {
+  GET: "text-emerald-500",
+  POST: "text-amber-500",
+  PUT: "text-sky-500",
+  PATCH: "text-violet-500",
+  DELETE: "text-rose-500",
+  HEAD: "text-teal-500",
+  OPTIONS: "text-slate-400",
+};
+
+export function App() {
+  const {
+    theme,
+    setTheme,
+    sidebarOpen,
+    toggleSidebar,
+    environments,
+    activeEnvironmentId,
+    setActiveEnvironmentId,
+    tabs,
+    activeTabId,
+    addTab,
+    closeTab,
+    setActiveTab,
+    updateActiveSpec,
+    sendActiveRequest,
+    saveActiveRequestToCollection,
+    initWorkspace,
+    setImportExportOpen,
+    setEvidenceStudioOpen,
+    setCommandPaletteOpen,
+    toastMessage,
+    showToast,
+  } = useAppStore();
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const activeEnv = environments.find(
+    (e) => e.environment.id === activeEnvironmentId
+  );
+
+  useEffect(() => {
+    void initWorkspace();
+  }, [initWorkspace]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key === "Enter") {
+        e.preventDefault();
+        void sendActiveRequest();
+      } else if (e.ctrlKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void saveActiveRequestToCollection();
+      } else if (e.ctrlKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (e.ctrlKey && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        addTab();
+      } else if (e.ctrlKey && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        closeTab(activeTabId);
+      } else if (e.ctrlKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        setEvidenceStudioOpen(true);
+      } else if (e.ctrlKey && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        setImportExportOpen(true, "import");
+      } else if (e.ctrlKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeTabId,
+    addTab,
+    closeTab,
+    saveActiveRequestToCollection,
+    sendActiveRequest,
+    setCommandPaletteOpen,
+    setEvidenceStudioOpen,
+    setImportExportOpen,
+    toggleSidebar,
+  ]);
+
+  const handleUrlPaste = async (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData("text").trim();
+    if (text.toLowerCase().startsWith("curl ")) {
+      e.preventDefault();
+      try {
+        const parsed = await parseCurlCommand(text);
+        updateActiveSpec({
+          method: parsed.method,
+          url: parsed.url,
+          headers: parsed.headers,
+          body: parsed.body,
+          auth: parsed.auth,
+          settings: parsed.settings,
+        });
+        showToast("Parsed cURL command into current request");
+      } catch (err) {
+        showToast(String(err));
+      }
+    }
+  };
+
+  return (
+    <div className="flex h-screen w-screen flex-col bg-[var(--bg-base)] text-[var(--text-primary)]">
+      {/* Top Toolbar */}
+      <header className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={toggleSidebar}
+            title="Toggle Sidebar (Ctrl+B)"
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+          <span className="font-semibold tracking-tight">PostLite</span>
+          <button
+            onClick={() => setCommandPaletteOpen(true)}
+            className="ml-2 hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:border-[var(--border-strong)] sm:inline-block"
+          >
+            Search / Commands (Ctrl+K)
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <select
+            value={activeEnvironmentId ?? ""}
+            onChange={(e) => setActiveEnvironmentId(e.target.value || null)}
+            className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs outline-none"
+            title="Active Environment"
+          >
+            <option value="">No Environment</option>
+            {environments.map((ef) => (
+              <option key={ef.environment.id} value={ef.environment.id}>
+                Env: {ef.environment.name}
+              </option>
+            ))}
+          </select>
+
+          <button
+            onClick={() => setImportExportOpen(true, "import")}
+            className="flex items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            title="Import Postman Collection / Environment / cURL (Ctrl+I)"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Import
+          </button>
+          <button
+            onClick={() => setImportExportOpen(true, "export")}
+            className="flex items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            title="Export Collection / Environment"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export
+          </button>
+          <button
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            title="Toggle Light/Dark Theme"
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            {theme === "dark" ? (
+              <Sun className="h-4 w-4" />
+            ) : (
+              <Moon className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Main 3-Pane Body */}
+      <div className="flex min-h-0 flex-1">
+        {sidebarOpen && <Sidebar />}
+
+        <main className="flex min-w-0 flex-1 flex-col bg-[var(--bg-base)]">
+          {/* Tab Bar */}
+          <div className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5">
+            {tabs.map((tab) => {
+              const isActive = tab.id === activeTabId;
+              return (
+                <div
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`group flex h-7 max-w-[220px] cursor-pointer items-center gap-1.5 rounded-t px-2.5 text-xs ${
+                    isActive
+                      ? "border-t-2 border-t-[var(--accent)] bg-[var(--bg-base)] text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  <span
+                    className={`font-mono-code text-[10px] font-bold ${
+                      METHOD_COLORS[tab.spec.method]
+                    }`}
+                  >
+                    {tab.spec.method}
+                  </span>
+                  <span className="truncate">
+                    {tab.title}
+                    {tab.isDirty ? " •" : ""}
+                  </span>
+                  {tabs.length > 1 && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeTab(tab.id);
+                      }}
+                      className="ml-1 rounded p-0.5 opacity-60 hover:bg-[var(--bg-hover)] hover:opacity-100"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            <button
+              onClick={() => addTab()}
+              title="New Request Tab (Ctrl+T)"
+              className="ml-1 rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Request Title + URL Bar */}
+          <div className="flex shrink-0 flex-col gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+            <div className="flex items-center gap-2">
+              <input
+                value={activeTab.spec.name}
+                onChange={(e) => updateActiveSpec({ name: e.target.value })}
+                className="w-64 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-semibold outline-none focus:border-[var(--border-strong)] focus:bg-[var(--bg-base)]"
+                placeholder="Request Name"
+              />
+              {activeTab.kind === "example" && (
+                <span className="rounded bg-[var(--accent)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                  Saved Example View
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="flex flex-1 items-center overflow-hidden rounded border border-[var(--border-strong)] bg-[var(--bg-base)] focus-within:border-[var(--accent)]">
+                <select
+                  value={activeTab.spec.method}
+                  onChange={(e) =>
+                    updateActiveSpec({ method: e.target.value as HttpMethod })
+                  }
+                  className={`h-8 bg-transparent px-2.5 font-mono-code text-xs font-bold outline-none ${
+                    METHOD_COLORS[activeTab.spec.method]
+                  }`}
+                >
+                  {METHODS.map((m) => (
+                    <option
+                      key={m}
+                      value={m}
+                      className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                    >
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <div className="h-5 w-px bg-[var(--border-subtle)]" />
+                <input
+                  type="text"
+                  value={activeTab.spec.url}
+                  onChange={(e) => updateActiveSpec({ url: e.target.value })}
+                  onPaste={handleUrlPaste}
+                  placeholder="Enter URL or paste cURL command (supports {{variables}})"
+                  className="h-8 flex-1 bg-transparent px-3 font-mono-code text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+                />
+              </div>
+
+              <button
+                onClick={() => void sendActiveRequest()}
+                disabled={activeTab.isSending}
+                className="flex h-8 items-center gap-1.5 rounded bg-[var(--accent)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                title="Send Request (Ctrl+Enter)"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {activeTab.isSending ? "Sending..." : "Send"}
+              </button>
+
+              <button
+                onClick={() => void saveActiveRequestToCollection()}
+                className="flex h-8 items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                title="Save Request to Collection (Ctrl+S)"
+              >
+                <Save className="h-3.5 w-3.5" />
+                Save
+              </button>
+
+              <button
+                onClick={() => setEvidenceStudioOpen(true)}
+                disabled={!activeTab.response && activeTab.examples.length === 0}
+                className="flex h-8 items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                title="Open Evidence Studio (Ctrl+E)"
+              >
+                <FileCheck2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+                Create Evidence
+              </button>
+            </div>
+          </div>
+
+          {/* Split Request / Response Workspace */}
+          <div className="grid min-h-0 flex-1 grid-rows-2 divide-y divide-[var(--border-subtle)]">
+            <RequestPane />
+            <ResponsePane />
+          </div>
+        </main>
+      </div>
+
+      {/* Bottom Status Bar */}
+      <footer className="flex h-6 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-[11px] text-[var(--text-secondary)]">
+        <div className="flex items-center gap-3">
+          <span>
+            Env:{" "}
+            <strong className="text-[var(--text-primary)]">
+              {activeEnv?.environment.name ?? "No Environment"}
+            </strong>
+          </span>
+          <span>Storage: Hybrid (Postman v2.1 + SQLite WAL)</span>
+        </div>
+        <div className="tabular-nums text-[var(--text-muted)]">
+          Offline-First • Native Rust Engine
+        </div>
+      </footer>
+
+      {toastMessage && (
+        <div className="fixed bottom-9 right-4 z-50 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium shadow-lg">
+          {toastMessage}
+        </div>
+      )}
+
+      <ImportExportModal />
+      <EvidenceStudioModal />
+      <CommandPalette />
+    </div>
+  );
+}
+
+export default App;
