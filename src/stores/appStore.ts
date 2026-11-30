@@ -79,6 +79,7 @@ interface AppStore {
   sidebarOpen: boolean;
   sidebarSection: SidebarSection;
   sidebarSearch: string;
+  collapsedNodes: Record<string, boolean>;
   workspaceRoot: string;
   collections: LoadedCollectionFile[];
   environments: LoadedEnvironmentFile[];
@@ -108,6 +109,7 @@ interface AppStore {
   toggleSidebar: () => void;
   setSidebarSection: (section: SidebarSection) => void;
   setSidebarSearch: (q: string) => void;
+  toggleNodeCollapsed: (nodeKey: string) => void;
   setImportExportOpen: (open: boolean, tab?: "import" | "export") => void;
   setEvidenceStudioOpen: (open: boolean) => void;
   openBatchEvidence: (title: string, scenarios: EvidenceScenarioInput[]) => void;
@@ -307,6 +309,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
   sidebarOpen: true,
   sidebarSection: "collections",
   sidebarSearch: "",
+  collapsedNodes: (() => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem("postlite_collapsed_nodes") : null;
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  })(),
   workspaceRoot: "",
   collections: [],
   environments: [],
@@ -342,6 +352,23 @@ export const useAppStore = create<AppStore>((set, get) => ({
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   setSidebarSection: (sidebarSection) => set({ sidebarSection }),
   setSidebarSearch: (sidebarSearch) => set({ sidebarSearch }),
+  toggleNodeCollapsed: (nodeKey) =>
+    set((s) => {
+      const next = { ...s.collapsedNodes };
+      if (next[nodeKey]) {
+        delete next[nodeKey];
+      } else {
+        next[nodeKey] = true;
+      }
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("postlite_collapsed_nodes", JSON.stringify(next));
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+      return { collapsedNodes: next };
+    }),
 
   setImportExportOpen: (open, tab) =>
     set((s) => ({

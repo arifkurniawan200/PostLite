@@ -76,14 +76,22 @@ function CollectionNode({
   commitRename: (colIdx: number, id: string) => Promise<void>;
   onContextMenu: (e: React.MouseEvent, target: ContextMenuTarget) => void;
 }) {
-  const [expanded, setExpanded] = useState(true);
-  const { openRequestItem, openSavedExampleTab, moveItemInCollection } = useAppStore();
+  const {
+    openRequestItem,
+    openSavedExampleTab,
+    moveItemInCollection,
+    collapsedNodes,
+    toggleNodeCollapsed,
+  } = useAppStore();
 
   const isFolder = Array.isArray(item.item);
   const examples = (item.response || []).map((r) =>
     postmanResponseToSavedExample(r, item.name)
   );
-  const itemId = item.id || "";
+  const itemId = item.id || item.name;
+  const nodeKey = `item:${colIdx}:${itemId}`;
+  const expanded = !collapsedNodes[nodeKey];
+  const setExpanded = () => toggleNodeCollapsed(nodeKey);
 
   if (
     search.trim() &&
@@ -126,7 +134,7 @@ function CollectionNode({
           className="group flex h-[26px] items-center justify-between rounded pr-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
         >
           <button
-            onClick={() => setExpanded(!expanded)}
+            onClick={() => setExpanded()}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
           >
             {expanded ? (
@@ -204,7 +212,7 @@ function CollectionNode({
       >
         {examples.length > 0 ? (
           <button
-            onClick={() => setExpanded(!expanded)}
+            onClick={() => setExpanded()}
             className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
             {expanded ? (
@@ -302,6 +310,8 @@ export function Sidebar() {
     setSidebarSection,
     sidebarSearch,
     setSidebarSearch,
+    collapsedNodes,
+    toggleNodeCollapsed,
     collections,
     environments,
     globals,
@@ -506,7 +516,10 @@ export function Sidebar() {
                 No collections yet. Click <strong>Import</strong> (Ctrl+I) for Postman v2.1 / cURL, or create one above.
               </div>
             ) : (
-              collections.map((colFile, colIdx) => (
+              collections.map((colFile, colIdx) => {
+                const colKey = `col:${colFile.file_name}`;
+                const colExpanded = !collapsedNodes[colKey];
+                return (
                 <div key={colFile.file_name} className="mb-2.5">
                   <div
                     onDragOver={(e) => e.preventDefault()}
@@ -526,7 +539,7 @@ export function Sidebar() {
                     onContextMenu={(e) =>
                       openContextMenu(e, { kind: "collection", colIdx })
                     }
-                    className="group flex items-center justify-between rounded px-2 py-1 hover:bg-[var(--bg-hover)]"
+                    className="group flex items-center justify-between rounded px-1.5 py-1 hover:bg-[var(--bg-hover)]"
                   >
                     {renamingColIdx === colIdx ? (
                       <input
@@ -540,9 +553,19 @@ export function Sidebar() {
                         className="h-5 flex-1 rounded border border-[var(--accent)] bg-[var(--bg-base)] px-1 text-xs font-semibold outline-none"
                       />
                     ) : (
-                      <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        {colFile.collection.info.name}
-                      </span>
+                      <button
+                        onClick={() => toggleNodeCollapsed(colKey)}
+                        className="flex min-w-0 flex-1 items-center gap-1 text-left"
+                      >
+                        {colExpanded ? (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                        )}
+                        <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          {colFile.collection.info.name}
+                        </span>
+                      </button>
                     )}
 
                     <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
@@ -578,22 +601,24 @@ export function Sidebar() {
                       </button>
                     </div>
                   </div>
-                  {colFile.collection.item.map((item, idx) => (
-                    <CollectionNode
-                      key={item.id || `${colIdx}-${idx}`}
-                      colIdx={colIdx}
-                      item={item}
-                      depth={0}
-                      search={sidebarSearch}
-                      renamingId={renamingId}
-                      renameDraft={renameDraft}
-                      setRenameDraft={setRenameDraft}
-                      commitRename={commitItemRename}
-                      onContextMenu={openContextMenu}
-                    />
-                  ))}
+                  {colExpanded &&
+                    colFile.collection.item.map((item, idx) => (
+                      <CollectionNode
+                        key={item.id || `${colIdx}-${idx}`}
+                        colIdx={colIdx}
+                        item={item}
+                        depth={0}
+                        search={sidebarSearch}
+                        renamingId={renamingId}
+                        renameDraft={renameDraft}
+                        setRenameDraft={setRenameDraft}
+                        commitRename={commitItemRename}
+                        onContextMenu={openContextMenu}
+                      />
+                    ))}
                 </div>
-              ))
+                );
+              })
             )}
           </>
         )}
