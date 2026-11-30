@@ -8,11 +8,13 @@ import {
   Settings2,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { useAppStore } from "@/stores/appStore";
 import { CodeEditor } from "@/components/common/CodeEditor";
 import { VariableInput } from "@/components/common/VariableInput";
 import { decodeJwt } from "@/lib/jwt";
+import { stripJsonc } from "@/lib/jsonc";
 import { interpolateText, resolveEffectiveAuth } from "@/lib/variables";
 import type {
   AuthConfig,
@@ -140,10 +142,16 @@ export function RequestPane() {
     setCollectionSettingsIdx,
     authLoginRef,
     rerunLoginAndRetryActive,
+    payloadVariants,
+    savePayloadVariant,
+    deletePayloadVariant,
+    showToast,
   } = useAppStore();
 
   const [subTab, setSubTab] = useState<ReqSubTab>("params");
   const [showJwtClaims, setShowJwtClaims] = useState(false);
+  const [addingVariant, setAddingVariant] = useState(false);
+  const [variantName, setVariantName] = useState("");
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const spec = activeTab.spec;
@@ -196,11 +204,11 @@ export function RequestPane() {
 
   const jsonSyntaxError = useMemo(() => {
     if (spec.body.mode !== "raw" || spec.body.language !== "json") return null;
-    const raw = spec.body.raw.trim();
+    const raw = stripJsonc(spec.body.raw).trim();
     if (!raw) return null;
     try {
       // Replace {{var}} temporarily with placeholder strings for syntax check
-      const sanitized = raw.replace(/\{\{\s*[a-zA-Z0-9_.\-]+\s*\}\}/g, "0");
+      const sanitized = raw.replace(/\{\{\s*\$?[a-zA-Z0-9_.\-]+\s*\}\}/g, "0");
       JSON.parse(sanitized);
       return null;
     } catch (e) {
@@ -227,7 +235,7 @@ export function RequestPane() {
   const handleBeautifyJson = () => {
     if (spec.body.mode !== "raw" || spec.body.language !== "json") return;
     try {
-      const parsed = JSON.parse(spec.body.raw);
+      const parsed = JSON.parse(stripJsonc(spec.body.raw));
       updateActiveSpec({
         body: {
           mode: "raw",
@@ -631,30 +639,116 @@ export function RequestPane() {
             </div>
 
             {spec.body.mode === "raw" && (
-              <div className="min-h-0 flex-1">
-                <CodeEditor
-                  value={spec.body.raw}
-                  language={
-                    spec.body.language === "xml"
-                      ? "xml"
-                      : spec.body.language === "json"
-                      ? "json"
-                      : "text"
-                  }
-                  dark={isDark}
-                  resolvedKeys={resolvedKeySet}
-                  onChange={(raw) =>
-                    updateActiveSpec({
-                      body: {
-                        mode: "raw",
-                        raw,
-                        language:
-                          spec.body.mode === "raw" ? spec.body.language : "json",
-                      },
-                    })
-                  }
-                />
-              </div>
+              <>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="text-[var(--text-muted)]">Variants:</span>
+                  {(payloadVariants[spec.id] ?? []).map((v) => (
+                    <div
+                      key={v.id}
+                      className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 hover:border-[var(--accent)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateActiveSpec({
+                            body: { mode: "raw", raw: v.raw, language: v.language },
+                          })
+                        }
+                        className="font-medium text-[var(--text-primary)]"
+                      >
+                        {v.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deletePayloadVariant(spec.id, v.id)}
+                        className="text-[var(--text-muted)] hover:text-rose-500"
+                        title="Delete variant"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+
+                  {addingVariant ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (spec.body.mode !== "raw") return;
+                        savePayloadVariant(
+                          spec.id,
+                          variantName,
+                          spec.body.raw,
+                          spec.body.language
+                        );
+                        showToast(`Saved payload variant "${variantName || "Variant"}"`);
+                        setVariantName("");
+                        setAddingVariant(false);
+                      }}
+                      className="flex items-center gap-1"
+                    >
+                      <input
+                        autoFocus
+                        value={variantName}
+                        onChange={(e) => setVariantName(e.target.value)}
+                        placeholder="e.g. Email Login"
+                        className="h-6 w-32 rounded border border-[var(--accent)] bg-[var(--bg-base)] px-1.5 text-[11px] outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="h-6 rounded bg-[var(--accent)] px-2 text-[11px] font-semibold text-white"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAddingVariant(false)}
+                        className="h-6 rounded px-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setAddingVariant(true)}
+                      className="flex items-center gap-0.5 rounded border border-dashed border-[var(--border-strong)] px-2 py-0.5 text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+                    >
+                      <Plus className="h-3 w-3" /> Save Variant
+                    </button>
+                  )}
+
+                  {spec.body.language === "json" && (
+                    <span className="ml-auto text-[10px] text-[var(--text-muted)]">
+                      JSONC supported (// comments auto-stripped on Send, Ctrl+/ to toggle)
+                    </span>
+                  )}
+                </div>
+
+                <div className="min-h-0 flex-1">
+                  <CodeEditor
+                    value={spec.body.raw}
+                    language={
+                      spec.body.language === "xml"
+                        ? "xml"
+                        : spec.body.language === "json"
+                        ? "json"
+                        : "text"
+                    }
+                    dark={isDark}
+                    resolvedKeys={resolvedKeySet}
+                    onChange={(raw) =>
+                      updateActiveSpec({
+                        body: {
+                          mode: "raw",
+                          raw,
+                          language:
+                            spec.body.mode === "raw" ? spec.body.language : "json",
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </>
             )}
 
             {spec.body.mode === "url_encoded" && (

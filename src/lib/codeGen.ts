@@ -1,5 +1,6 @@
 import type { HttpRequestSpec } from "@/types/postlite";
 import { interpolateText, type ResolvedVariableMap } from "@/lib/variables";
+import { stripJsonc } from "@/lib/jsonc";
 
 export type SnippetLang =
   | "fetch"
@@ -87,7 +88,11 @@ export function generateCodeSnippet(
   const url = buildResolvedUrlString(spec, vars);
   const headers = buildResolvedHeaders(spec, vars);
   const bodyRaw =
-    spec.body.mode === "raw" ? interpolateText(spec.body.raw, vars) : null;
+    spec.body.mode === "raw"
+      ? spec.body.language === "json"
+        ? stripJsonc(interpolateText(spec.body.raw, vars))
+        : interpolateText(spec.body.raw, vars)
+      : null;
 
   switch (lang) {
     case "fetch": {

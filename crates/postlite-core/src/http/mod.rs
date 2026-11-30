@@ -175,7 +175,12 @@ pub async fn execute_request(
     match &spec.body {
         RequestBodyConfig::None => {}
         RequestBodyConfig::Raw { raw, language } => {
-            let resolved_body = interpolate_variables(raw, vars);
+            let interpolated = interpolate_variables(raw, vars);
+            let resolved_body = if language == "json" {
+                crate::codec::jsonc::strip_jsonc(&interpolated)
+            } else {
+                interpolated
+            };
             if !has_content_type {
                 let ct = match language.as_str() {
                     "json" => "application/json",

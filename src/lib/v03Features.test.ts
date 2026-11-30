@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { diffJsonStrings } from "./diff";
 import { generateCodeSnippet } from "./codeGen";
 import { splitBaseUrlAndQueryParams } from "./variables";
+import { stripJsonc } from "./jsonc";
 import type { HttpRequestSpec } from "@/types/postlite";
 
 describe("v0.3 utilities (Diff, CodeGen, URL Sync)", () => {
@@ -69,5 +70,16 @@ describe("v0.3 utilities (Diff, CodeGen, URL Sync)", () => {
     expect(split?.baseUrl).toBe("https://api.example.com/items");
     expect(split?.params).toHaveLength(2);
     expect(split?.params[0]).toEqual({ key: "page", value: "2", enabled: true });
+  });
+
+  it("strips JSONC comments and trailing commas while preserving URLs", () => {
+    const jsonc = `{
+      // comment line
+      "url": "https://api.example.com/v1//cb", // inline note
+      "pin": "123456", // Jika pake Nomor Telepon
+    }`;
+    const parsed = JSON.parse(stripJsonc(jsonc));
+    expect(parsed.url).toBe("https://api.example.com/v1//cb");
+    expect(parsed.pin).toBe("123456");
   });
 });

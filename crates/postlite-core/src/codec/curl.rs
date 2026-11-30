@@ -251,8 +251,14 @@ pub fn to_curl(spec: &HttpRequestSpec, vars: Option<&VariableMap>) -> String {
         _ => {}
     }
 
-    if let RequestBodyConfig::Raw { raw, .. } = &spec.body {
-        let resolved = interpolate_variables(raw, v).replace('\'', "'\\''");
+    if let RequestBodyConfig::Raw { raw, language } = &spec.body {
+        let interpolated = interpolate_variables(raw, v);
+        let cleaned = if language == "json" {
+            crate::codec::jsonc::strip_jsonc(&interpolated)
+        } else {
+            interpolated
+        };
+        let resolved = cleaned.replace('\'', "'\\''");
         lines.push(format!("  --data '{resolved}' \\"));
     }
 

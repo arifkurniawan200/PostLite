@@ -66,6 +66,13 @@ export interface WorkspaceTab {
   isDirty: boolean;
 }
 
+export interface PayloadVariant {
+  id: string;
+  name: string;
+  raw: string;
+  language: string;
+}
+
 export interface ConfirmDialogState {
   title: string;
   message: string;
@@ -80,6 +87,7 @@ interface AppStore {
   sidebarSection: SidebarSection;
   sidebarSearch: string;
   collapsedNodes: Record<string, boolean>;
+  payloadVariants: Record<string, PayloadVariant[]>;
   workspaceRoot: string;
   collections: LoadedCollectionFile[];
   environments: LoadedEnvironmentFile[];
@@ -110,6 +118,8 @@ interface AppStore {
   setSidebarSection: (section: SidebarSection) => void;
   setSidebarSearch: (q: string) => void;
   toggleNodeCollapsed: (nodeKey: string) => void;
+  savePayloadVariant: (requestId: string, name: string, raw: string, language: string) => void;
+  deletePayloadVariant: (requestId: string, variantId: string) => void;
   setImportExportOpen: (open: boolean, tab?: "import" | "export") => void;
   setEvidenceStudioOpen: (open: boolean) => void;
   openBatchEvidence: (title: string, scenarios: EvidenceScenarioInput[]) => void;
@@ -317,6 +327,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
       return {};
     }
   })(),
+  payloadVariants: (() => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem("postlite_payload_variants") : null;
+      return raw ? (JSON.parse(raw) as Record<string, PayloadVariant[]>) : {};
+    } catch {
+      return {};
+    }
+  })(),
   workspaceRoot: "",
   collections: [],
   environments: [],
@@ -368,6 +386,39 @@ export const useAppStore = create<AppStore>((set, get) => ({
         // ignore storage quota errors
       }
       return { collapsedNodes: next };
+    }),
+  savePayloadVariant: (requestId, name, raw, language) =>
+    set((s) => {
+      const list = s.payloadVariants[requestId] ?? [];
+      const nextList = [
+        ...list,
+        { id: crypto.randomUUID(), name: name.trim() || `Variant ${list.length + 1}`, raw, language },
+      ];
+      const next = { ...s.payloadVariants, [requestId]: nextList };
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("postlite_payload_variants", JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return { payloadVariants: next };
+    }),
+  deletePayloadVariant: (requestId, variantId) =>
+    set((s) => {
+      const list = s.payloadVariants[requestId] ?? [];
+      const next = {
+        ...s.payloadVariants,
+        [requestId]: list.filter((v) => v.id !== variantId),
+      };
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("postlite_payload_variants", JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return { payloadVariants: next };
     }),
 
   setImportExportOpen: (open, tab) =>

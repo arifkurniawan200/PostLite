@@ -324,7 +324,9 @@ pub fn analyze_json_body(
     descriptions: &FieldDescriptionsMap,
     mask_cfg: &MaskingConfig,
 ) -> Vec<DataDictionaryRow> {
-    let Ok(val) = serde_json::from_str::<Value>(body) else {
+    let cleaned = crate::codec::jsonc::strip_jsonc(body);
+    let inline_comments = crate::codec::jsonc::extract_jsonc_inline_comments(body);
+    let Ok(val) = serde_json::from_str::<Value>(&cleaned) else {
         return Vec::new();
     };
 
@@ -373,7 +375,13 @@ pub fn analyze_json_body(
             };
 
             let desc_key = format!("{request_id}::{scope}::{path}");
-            let description = descriptions.get(&desc_key).cloned().unwrap_or_default();
+            let description = descriptions
+                .get(&desc_key)
+                .filter(|s| !s.is_empty())
+                .cloned()
+                .or_else(|| inline_comments.get(&path).cloned())
+                .or_else(|| inline_comments.get(&st.key).cloned())
+                .unwrap_or_default();
 
             Some(DataDictionaryRow {
                 index: idx + 1,

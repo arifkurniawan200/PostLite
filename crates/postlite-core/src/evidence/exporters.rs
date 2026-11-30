@@ -157,7 +157,8 @@ fn format_and_mask_body(
     if raw.trim().is_empty() {
         return String::new();
     }
-    if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+    let cleaned = crate::codec::jsonc::strip_jsonc(raw);
+    if let Ok(parsed) = serde_json::from_str::<Value>(&cleaned) {
         let masked = mask_json_value(&parsed, mask_cfg);
         let truncated = truncate_json_arrays(&masked, truncate_items);
         serde_json::to_string_pretty(&truncated).unwrap_or_else(|_| raw.to_string())
