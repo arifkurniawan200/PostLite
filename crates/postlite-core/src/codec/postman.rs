@@ -11,27 +11,37 @@ use uuid::Uuid;
 pub const POSTMAN_V21_SCHEMA: &str =
     "https://schema.getpostman.com/json/collection/v2.1.0/collection.json";
 
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    T: Default + serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PostmanCollection {
     pub info: PostmanInfo,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub item: Vec<PostmanItem>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "deserialize_null_default", skip_serializing_if = "Vec::is_empty")]
     pub variable: Vec<PostmanVariable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "deserialize_null_default", skip_serializing_if = "Vec::is_empty")]
     pub event: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PostmanInfo {
-    #[serde(default = "new_uuid")]
+    #[serde(default = "new_uuid", deserialize_with = "deserialize_null_default")]
     pub _postman_id: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<Value>,
-    #[serde(default = "default_schema")]
+    #[serde(default = "default_schema", deserialize_with = "deserialize_null_default")]
     pub schema: String,
 }
 
@@ -47,8 +57,9 @@ fn default_schema() -> String {
 pub struct PostmanVariable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub key: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub value: String,
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub var_type: Option<String>,
@@ -60,6 +71,7 @@ pub struct PostmanVariable {
 pub struct PostmanItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<Value>,
@@ -70,9 +82,9 @@ pub struct PostmanItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<Value>,
     /// Saved Examples (Postman `response[]`)
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "deserialize_null_default", skip_serializing_if = "Vec::is_empty")]
     pub response: Vec<PostmanResponse>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "deserialize_null_default", skip_serializing_if = "Vec::is_empty")]
     pub event: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<Value>,
@@ -82,6 +94,7 @@ pub struct PostmanItem {
 pub struct PostmanResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
     #[serde(rename = "originalRequest", default, skip_serializing_if = "Option::is_none")]
     pub original_request: Option<Value>,
@@ -91,9 +104,9 @@ pub struct PostmanResponse {
     pub code: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub _postman_previewlanguage: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "deserialize_null_default", skip_serializing_if = "Vec::is_empty")]
     pub header: Vec<PostmanHeader>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "deserialize_null_default", skip_serializing_if = "Vec::is_empty")]
     pub cookie: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
@@ -103,8 +116,9 @@ pub struct PostmanResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PostmanHeader {
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub key: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub value: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
@@ -116,12 +130,13 @@ pub struct PostmanHeader {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PostmanEnvironmentFile {
-    #[serde(default = "new_uuid")]
+    #[serde(default = "new_uuid", deserialize_with = "deserialize_null_default")]
     pub id: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub values: Vec<PostmanEnvValue>,
-    #[serde(default = "default_env_scope")]
+    #[serde(default = "default_env_scope", deserialize_with = "deserialize_null_default")]
     pub _postman_variable_scope: String,
 }
 
@@ -131,8 +146,9 @@ fn default_env_scope() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PostmanEnvValue {
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub key: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub value: String,
     #[serde(default = "default_env_type", rename = "type")]
     pub var_type: String,
@@ -736,5 +752,34 @@ mod tests {
         let parsed = parse_postman_environment(&json).expect("parse env");
         assert_eq!(parsed.values[0].value, "https://stg.api.local");
         assert_eq!(parsed.values[1].value, "");
+    }
+
+    #[test]
+    fn postman_handles_explicit_null_arrays() {
+        let json = r#"{
+          "info": { "name": "NullArrays", "schema": null },
+          "variable": null,
+          "event": null,
+          "item": [
+            {
+              "name": "Endpoint",
+              "event": null,
+              "request": { "method": "GET", "url": "https://api.example.com" },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "code": 200,
+                  "header": null,
+                  "cookie": null,
+                  "body": "{}"
+                }
+              ]
+            }
+          ]
+        }"#;
+        let col = parse_postman_collection(json).expect("parse with nulls");
+        assert_eq!(col.item.len(), 1);
+        assert!(col.item[0].response[0].header.is_empty());
+        assert!(col.item[0].response[0].cookie.is_empty());
     }
 }
