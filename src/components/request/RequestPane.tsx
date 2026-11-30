@@ -1,7 +1,18 @@
-import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  KeyRound,
+  Plus,
+  Settings2,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { useAppStore } from "@/stores/appStore";
 import { CodeEditor } from "@/components/common/CodeEditor";
+import { VariableInput } from "@/components/common/VariableInput";
+import { decodeJwt } from "@/lib/jwt";
+import { interpolateText, resolveEffectiveAuth } from "@/lib/variables";
 import type {
   AuthConfig,
   KeyValueItem,
@@ -24,10 +35,12 @@ function KeyValueTable({
   items,
   onChange,
   allowFileType = false,
+  collectionIndex,
 }: {
   items: KeyValueItem[];
   onChange: (next: KeyValueItem[]) => void;
   allowFileType?: boolean;
+  collectionIndex?: number;
 }) {
   return (
     <div className="flex flex-col gap-1 overflow-y-auto">
@@ -62,15 +75,17 @@ function KeyValueTable({
             placeholder="Key"
             className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
           />
-          <input
+          <VariableInput
             value={row.value}
-            onChange={(e) => {
+            onChange={(val) => {
               const next = [...items];
-              next[idx] = { ...row, value: e.target.value };
+              next[idx] = { ...row, value: val };
               onChange(next);
             }}
-            placeholder={row.type === "file" ? "C:\\path\\to\\file.pdf" : "Value"}
-            className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
+            collectionIndex={collectionIndex}
+            placeholder={row.type === "file" ? "C:\\path\\to\\file.pdf" : "Value (supports {{var}})"}
+            className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] focus-within:border-[var(--accent)]"
+            inputClassName="px-2"
           />
           {allowFileType ? (
             <select
@@ -113,15 +128,82 @@ export function RequestPane() {
     tabs,
     activeTabId,
     theme,
+    collections,
+    environments,
+    activeEnvironmentId,
+    globals,
     updateActiveSpec,
     automationMap,
     updateAutomationForActive,
+    getResolvedVariableMap,
+    setCollectionSettingsIdx,
   } = useAppStore();
 
   const [subTab, setSubTab] = useState<ReqSubTab>("params");
+  const [showJwtClaims, setShowJwtClaims] = useState(false);
+
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const spec = activeTab.spec;
   const auto = automationMap[spec.id] ?? { extractors: [], assertions: [] };
+
+  const resolvedVarMap = useMemo(
+    () => getResolvedVariableMap(activeTab.collectionIndex),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      environments,
+      activeEnvironmentId,
+      globals,
+      collections,
+      activeTab.collectionIndex,
+      getResolvedVariableMap,
+    ]
+  );
+
+  const resolvedKeySet = useMemo(
+    () => new Set(Object.keys(resolvedVarMap)),
+    [resolvedVarMap]
+  );
+
+  const parentCol =
+    activeTab.collectionIndex !== undefined
+      ? collections[activeTab.collectionIndex]?.collection
+      : null;
+
+  const effectiveAuth = useMemo(
+    () => resolveEffectiveAuth(spec.auth, parentCol, spec.id),
+    [spec.auth, parentCol, spec.id]
+  );
+
+  const activeJwtDecoded = useMemo(() => {
+    const authToInspect =
+      spec.auth.type === "inherit" ? effectiveAuth.auth : spec.auth;
+    if (authToInspect.type === "bearer") {
+      const resolvedToken = interpolateText(authToInspect.token, resolvedVarMap);
+      return decodeJwt(resolvedToken);
+    }
+    if (authToInspect.type === "o_auth2") {
+      const resolvedToken = interpolateText(
+        authToInspect.access_token,
+        resolvedVarMap
+      );
+      return decodeJwt(resolvedToken);
+    }
+    return null;
+  }, [spec.auth, effectiveAuth, resolvedVarMap]);
+
+  const jsonSyntaxError = useMemo(() => {
+    if (spec.body.mode !== "raw" || spec.body.language !== "json") return null;
+    const raw = spec.body.raw.trim();
+    if (!raw) return null;
+    try {
+      // Replace {{var}} temporarily with placeholder strings for syntax check
+      const sanitized = raw.replace(/\{\{\s*[a-zA-Z0-9_.\-]+\s*\}\}/g, "0");
+      JSON.parse(sanitized);
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }, [spec.body]);
 
   const isDark =
     theme === "dark" ||
@@ -139,6 +221,25 @@ export function RequestPane() {
     else updateActiveSpec({ body: { mode: "binary", file_path: "" } });
   };
 
+  const handleBeautifyJson = () => {
+    if (spec.body.mode !== "raw" || spec.body.language !== "json") return;
+    try {
+      const parsed = JSON.parse(spec.body.raw);
+      updateActiveSpec({
+        body: {
+          mode: "raw",
+          raw: JSON.stringify(parsed, null, 2),
+          language: "json",
+        },
+      });
+    } catch {
+      // ignore if contains unresolved non-quoted {{var}} or invalid json
+    }
+  };
+
+  const hasActiveAuth =
+    effectiveAuth.auth.type !== "none" && effectiveAuth.auth.type !== "inherit";
+
   return (
     <section className="flex min-h-0 flex-col overflow-hidden bg-[var(--bg-base)] p-2.5">
       <div className="mb-2 flex shrink-0 items-center gap-4 border-b border-[var(--border-subtle)] text-xs font-medium">
@@ -147,8 +248,8 @@ export function RequestPane() {
             ["params", `Params (${spec.query_params.filter((q) => q.enabled).length})`],
             ["path", `Path (${spec.path_params.length})`],
             ["headers", `Headers (${spec.headers.filter((h) => h.enabled).length})`],
-            ["auth", "Auth"],
-            ["body", "Body"],
+            ["auth", hasActiveAuth ? "Auth •" : "Auth"],
+            ["body", spec.body.mode !== "none" ? "Body •" : "Body"],
             ["extract", `Extract (${auto.extractors.length})`],
             ["assert", `Assert (${auto.assertions.length})`],
             ["settings", "Settings"],
@@ -172,6 +273,7 @@ export function RequestPane() {
         {subTab === "params" && (
           <KeyValueTable
             items={spec.query_params}
+            collectionIndex={activeTab.collectionIndex}
             onChange={(query_params) => updateActiveSpec({ query_params })}
           />
         )}
@@ -179,6 +281,7 @@ export function RequestPane() {
         {subTab === "path" && (
           <KeyValueTable
             items={spec.path_params}
+            collectionIndex={activeTab.collectionIndex}
             onChange={(path_params) => updateActiveSpec({ path_params })}
           />
         )}
@@ -186,61 +289,115 @@ export function RequestPane() {
         {subTab === "headers" && (
           <KeyValueTable
             items={spec.headers}
+            collectionIndex={activeTab.collectionIndex}
             onChange={(headers) => updateActiveSpec({ headers })}
           />
         )}
 
         {subTab === "auth" && (
-          <div className="max-w-lg space-y-3 text-xs">
-            <div className="flex items-center gap-3">
-              <label className="w-24 text-[var(--text-secondary)]">Auth Type</label>
-              <select
-                value={spec.auth.type}
-                onChange={(e) => {
-                  const t = e.target.value as AuthConfig["type"];
-                  if (t === "none") updateActiveSpec({ auth: { type: "none" } });
-                  else if (t === "inherit") updateActiveSpec({ auth: { type: "inherit" } });
-                  else if (t === "bearer")
-                    updateActiveSpec({ auth: { type: "bearer", token: "" } });
-                  else if (t === "basic")
-                    updateActiveSpec({
-                      auth: { type: "basic", username: "", password: "" },
-                    });
-                  else if (t === "api_key")
-                    updateActiveSpec({
-                      auth: {
-                        type: "api_key",
-                        key: "X-API-Key",
-                        value: "",
-                        add_to: "header",
-                      },
-                    });
-                  else
-                    updateActiveSpec({
-                      auth: { type: "o_auth2", access_token: "", token_type: "Bearer" },
-                    });
-                }}
-                className="h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2"
+          <div className="max-w-2xl space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <label className="w-24 text-[var(--text-secondary)]">Auth Type</label>
+                <select
+                  value={spec.auth.type}
+                  onChange={(e) => {
+                    const t = e.target.value as AuthConfig["type"];
+                    if (t === "none") updateActiveSpec({ auth: { type: "none" } });
+                    else if (t === "inherit")
+                      updateActiveSpec({ auth: { type: "inherit" } });
+                    else if (t === "bearer")
+                      updateActiveSpec({
+                        auth: { type: "bearer", token: "{{jwt_token}}" },
+                      });
+                    else if (t === "basic")
+                      updateActiveSpec({
+                        auth: { type: "basic", username: "", password: "" },
+                      });
+                    else if (t === "api_key")
+                      updateActiveSpec({
+                        auth: {
+                          type: "api_key",
+                          key: "X-API-Key",
+                          value: "",
+                          add_to: "header",
+                        },
+                      });
+                    else
+                      updateActiveSpec({
+                        auth: {
+                          type: "o_auth2",
+                          access_token: "{{jwt_token}}",
+                          token_type: "Bearer",
+                        },
+                      });
+                  }}
+                  className="h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2"
+                >
+                  <option value="inherit">Inherit from Collection / Folder</option>
+                  <option value="none">No Auth</option>
+                  <option value="bearer">Bearer Token / JWT</option>
+                  <option value="basic">Basic Auth</option>
+                  <option value="api_key">API Key</option>
+                  <option value="o_auth2">OAuth 2.0 (Token)</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateActiveSpec({
+                    auth: { type: "bearer", token: "{{jwt_token}}" },
+                  })
+                }
+                className="flex items-center gap-1 rounded bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-400 hover:bg-cyan-500/25"
               >
-                <option value="inherit">Inherit from Collection</option>
-                <option value="none">No Auth</option>
-                <option value="bearer">Bearer Token</option>
-                <option value="basic">Basic Auth</option>
-                <option value="api_key">API Key</option>
-                <option value="o_auth2">OAuth 2.0 (Token)</option>
-              </select>
+                <KeyRound className="h-3.5 w-3.5" /> Quick Attach {`{{jwt_token}}`}
+              </button>
             </div>
+
+            {spec.auth.type === "inherit" && (
+              <div className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+                <div>
+                  {effectiveAuth.auth.type === "none" ? (
+                    <span className="text-[var(--text-muted)]">
+                      No parent auth configured (effective: No Auth).
+                    </span>
+                  ) : (
+                    <span>
+                      Inheriting{" "}
+                      <strong className="text-cyan-400">
+                        {effectiveAuth.auth.type.toUpperCase()}
+                      </strong>{" "}
+                      from <strong>{effectiveAuth.sourceLabel}</strong>
+                    </span>
+                  )}
+                </div>
+                {activeTab.collectionIndex !== undefined && (
+                  <button
+                    onClick={() =>
+                      setCollectionSettingsIdx(activeTab.collectionIndex ?? null)
+                    }
+                    className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Settings2 className="h-3 w-3" /> Edit Collection Auth
+                  </button>
+                )}
+              </div>
+            )}
 
             {spec.auth.type === "bearer" && (
               <div className="flex items-center gap-3">
                 <label className="w-24 text-[var(--text-secondary)]">Token</label>
-                <input
+                <VariableInput
                   value={spec.auth.token}
-                  onChange={(e) =>
-                    updateActiveSpec({ auth: { type: "bearer", token: e.target.value } })
+                  onChange={(token) =>
+                    updateActiveSpec({ auth: { type: "bearer", token } })
                   }
-                  placeholder="{{auth_token}}"
-                  className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code"
+                  collectionIndex={activeTab.collectionIndex}
+                  placeholder="{{jwt_token}} or paste eyJ..."
+                  className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] focus-within:border-[var(--accent)]"
+                  inputClassName="px-2"
                 />
               </div>
             )}
@@ -249,37 +406,40 @@ export function RequestPane() {
               <div className="space-y-2">
                 <div className="flex items-center gap-3">
                   <label className="w-24 text-[var(--text-secondary)]">Username</label>
-                  <input
+                  <VariableInput
                     value={spec.auth.username}
-                    onChange={(e) =>
+                    onChange={(username) =>
                       updateActiveSpec({
                         auth: {
                           type: "basic",
-                          username: e.target.value,
+                          username,
                           password:
                             spec.auth.type === "basic" ? spec.auth.password : "",
                         },
                       })
                     }
-                    className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code"
+                    collectionIndex={activeTab.collectionIndex}
+                    className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                    inputClassName="px-2"
                   />
                 </div>
                 <div className="flex items-center gap-3">
                   <label className="w-24 text-[var(--text-secondary)]">Password</label>
-                  <input
+                  <VariableInput
                     type="password"
                     value={spec.auth.password}
-                    onChange={(e) =>
+                    onChange={(password) =>
                       updateActiveSpec({
                         auth: {
                           type: "basic",
                           username:
                             spec.auth.type === "basic" ? spec.auth.username : "",
-                          password: e.target.value,
+                          password,
                         },
                       })
                     }
-                    className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code"
+                    className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                    inputClassName="px-2"
                   />
                 </div>
               </div>
@@ -289,26 +449,30 @@ export function RequestPane() {
               <div className="space-y-2">
                 <div className="flex items-center gap-3">
                   <label className="w-24 text-[var(--text-secondary)]">Key</label>
-                  <input
+                  <VariableInput
                     value={spec.auth.key}
-                    onChange={(e) =>
+                    onChange={(key) =>
                       updateActiveSpec({
-                        auth: { ...spec.auth, key: e.target.value } as AuthConfig,
+                        auth: { ...spec.auth, key } as AuthConfig,
                       })
                     }
-                    className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code"
+                    collectionIndex={activeTab.collectionIndex}
+                    className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                    inputClassName="px-2"
                   />
                 </div>
                 <div className="flex items-center gap-3">
                   <label className="w-24 text-[var(--text-secondary)]">Value</label>
-                  <input
+                  <VariableInput
                     value={spec.auth.value}
-                    onChange={(e) =>
+                    onChange={(value) =>
                       updateActiveSpec({
-                        auth: { ...spec.auth, value: e.target.value } as AuthConfig,
+                        auth: { ...spec.auth, value } as AuthConfig,
                       })
                     }
-                    className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code"
+                    collectionIndex={activeTab.collectionIndex}
+                    className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                    inputClassName="px-2"
                   />
                 </div>
                 <div className="flex items-center gap-3">
@@ -335,20 +499,59 @@ export function RequestPane() {
             {spec.auth.type === "o_auth2" && (
               <div className="flex items-center gap-3">
                 <label className="w-24 text-[var(--text-secondary)]">Access Token</label>
-                <input
+                <VariableInput
                   value={spec.auth.access_token}
-                  onChange={(e) =>
+                  onChange={(access_token) =>
                     updateActiveSpec({
                       auth: {
                         type: "o_auth2",
-                        access_token: e.target.value,
+                        access_token,
                         token_type: "Bearer",
                       },
                     })
                   }
+                  collectionIndex={activeTab.collectionIndex}
                   placeholder="{{oauth_token}}"
-                  className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code"
+                  className="h-8 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  inputClassName="px-2"
                 />
+              </div>
+            )}
+
+            {/* Offline JWT Decoder & Expiry Badge */}
+            {activeJwtDecoded && (
+              <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    {activeJwtDecoded.isExpired ? (
+                      <span className="flex items-center gap-1 rounded bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-400">
+                        <AlertCircle className="h-3.5 w-3.5" />
+                        JWT {activeJwtDecoded.expiryLabel}
+                      </span>
+                    ) : (
+                      <span className="flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        JWT Valid · {activeJwtDecoded.expiryLabel}
+                      </span>
+                    )}
+                    <span className="font-mono-code text-[11px] text-[var(--text-muted)]">
+                      alg: {String(activeJwtDecoded.header.alg || "?")}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowJwtClaims(!showJwtClaims)}
+                    className="text-[11px] text-[var(--accent)] hover:underline"
+                  >
+                    {showJwtClaims ? "Hide Claims" : "Inspect Claims"}
+                  </button>
+                </div>
+
+                {showJwtClaims && (
+                  <pre className="max-h-40 overflow-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-base)] p-2 font-mono-code text-[11px]">
+                    {JSON.stringify(activeJwtDecoded.payload, null, 2)}
+                  </pre>
+                )}
               </div>
             )}
           </div>
@@ -378,23 +581,38 @@ export function RequestPane() {
               ))}
 
               {spec.body.mode === "raw" && (
-                <select
-                  value={spec.body.language}
-                  onChange={(e) =>
-                    updateActiveSpec({
-                      body: {
-                        mode: "raw",
-                        raw: spec.body.mode === "raw" ? spec.body.raw : "",
-                        language: e.target.value,
-                      },
-                    })
-                  }
-                  className="ml-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-xs"
-                >
-                  <option value="json">JSON</option>
-                  <option value="xml">XML</option>
-                  <option value="text">Text</option>
-                </select>
+                <div className="ml-auto flex items-center gap-2">
+                  {jsonSyntaxError && (
+                    <span className="text-[11px] text-rose-400">Invalid JSON</span>
+                  )}
+                  {spec.body.language === "json" && (
+                    <button
+                      type="button"
+                      onClick={handleBeautifyJson}
+                      className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
+                      title="Format JSON"
+                    >
+                      <Sparkles className="h-3 w-3 text-cyan-400" /> Beautify
+                    </button>
+                  )}
+                  <select
+                    value={spec.body.language}
+                    onChange={(e) =>
+                      updateActiveSpec({
+                        body: {
+                          mode: "raw",
+                          raw: spec.body.mode === "raw" ? spec.body.raw : "",
+                          language: e.target.value,
+                        },
+                      })
+                    }
+                    className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-xs"
+                  >
+                    <option value="json">JSON</option>
+                    <option value="xml">XML</option>
+                    <option value="text">Text</option>
+                  </select>
+                </div>
               )}
             </div>
 
@@ -410,6 +628,7 @@ export function RequestPane() {
                       : "text"
                   }
                   dark={isDark}
+                  resolvedKeys={resolvedKeySet}
                   onChange={(raw) =>
                     updateActiveSpec({
                       body: {
@@ -427,6 +646,7 @@ export function RequestPane() {
             {spec.body.mode === "url_encoded" && (
               <KeyValueTable
                 items={spec.body.items}
+                collectionIndex={activeTab.collectionIndex}
                 onChange={(items) =>
                   updateActiveSpec({ body: { mode: "url_encoded", items } })
                 }
@@ -437,6 +657,7 @@ export function RequestPane() {
               <KeyValueTable
                 items={spec.body.items}
                 allowFileType
+                collectionIndex={activeTab.collectionIndex}
                 onChange={(items) =>
                   updateActiveSpec({ body: { mode: "form_data", items } })
                 }
@@ -477,7 +698,7 @@ export function RequestPane() {
                   onChange={(e) => {
                     const next = [...auto.extractors];
                     next[idx] = { ...rule, enabled: e.target.checked };
-                    updateAutomationForActive({ ...auto, extractors: next });
+                    void updateAutomationForActive({ ...auto, extractors: next });
                   }}
                 />
                 <select
@@ -488,7 +709,7 @@ export function RequestPane() {
                       ...rule,
                       source: e.target.value as VariableExtractorRule["source"],
                     };
-                    updateAutomationForActive({ ...auto, extractors: next });
+                    void updateAutomationForActive({ ...auto, extractors: next });
                   }}
                   className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5"
                 >
@@ -502,7 +723,7 @@ export function RequestPane() {
                   onChange={(e) => {
                     const next = [...auto.extractors];
                     next[idx] = { ...rule, expression: e.target.value };
-                    updateAutomationForActive({ ...auto, extractors: next });
+                    void updateAutomationForActive({ ...auto, extractors: next });
                   }}
                   placeholder="$.data.access_token"
                   className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code"
@@ -512,14 +733,14 @@ export function RequestPane() {
                   onChange={(e) => {
                     const next = [...auto.extractors];
                     next[idx] = { ...rule, target_variable: e.target.value };
-                    updateAutomationForActive({ ...auto, extractors: next });
+                    void updateAutomationForActive({ ...auto, extractors: next });
                   }}
-                  placeholder="auth_token"
+                  placeholder="jwt_token"
                   className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code"
                 />
                 <button
                   onClick={() => {
-                    updateAutomationForActive({
+                    void updateAutomationForActive({
                       ...auto,
                       extractors: auto.extractors.filter((_, i) => i !== idx),
                     });
@@ -532,7 +753,7 @@ export function RequestPane() {
             ))}
             <button
               onClick={() =>
-                updateAutomationForActive({
+                void updateAutomationForActive({
                   ...auto,
                   extractors: [
                     ...auto.extractors,
@@ -541,7 +762,7 @@ export function RequestPane() {
                       enabled: true,
                       source: "json_body",
                       expression: "$.data.token",
-                      target_variable: "auth_token",
+                      target_variable: "jwt_token",
                     },
                   ],
                 })
@@ -569,7 +790,7 @@ export function RequestPane() {
                   onChange={(e) => {
                     const next = [...auto.assertions];
                     next[idx] = { ...rule, enabled: e.target.checked };
-                    updateAutomationForActive({ ...auto, assertions: next });
+                    void updateAutomationForActive({ ...auto, assertions: next });
                   }}
                 />
                 <select
@@ -580,7 +801,7 @@ export function RequestPane() {
                       ...rule,
                       operator: e.target.value as VisualAssertionRule["operator"],
                     };
-                    updateAutomationForActive({ ...auto, assertions: next });
+                    void updateAutomationForActive({ ...auto, assertions: next });
                   }}
                   className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5"
                 >
@@ -595,7 +816,7 @@ export function RequestPane() {
                   onChange={(e) => {
                     const next = [...auto.assertions];
                     next[idx] = { ...rule, target: e.target.value };
-                    updateAutomationForActive({ ...auto, assertions: next });
+                    void updateAutomationForActive({ ...auto, assertions: next });
                   }}
                   placeholder="$.status (optional for status)"
                   className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code"
@@ -605,14 +826,14 @@ export function RequestPane() {
                   onChange={(e) => {
                     const next = [...auto.assertions];
                     next[idx] = { ...rule, expected: e.target.value };
-                    updateAutomationForActive({ ...auto, assertions: next });
+                    void updateAutomationForActive({ ...auto, assertions: next });
                   }}
                   placeholder="200 / SUCCESS"
                   className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code"
                 />
                 <button
                   onClick={() =>
-                    updateAutomationForActive({
+                    void updateAutomationForActive({
                       ...auto,
                       assertions: auto.assertions.filter((_, i) => i !== idx),
                     })
@@ -625,7 +846,7 @@ export function RequestPane() {
             ))}
             <button
               onClick={() =>
-                updateAutomationForActive({
+                void updateAutomationForActive({
                   ...auto,
                   assertions: [
                     ...auto.assertions,

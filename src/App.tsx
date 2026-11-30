@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  Bookmark,
+  Columns2,
   Download,
   FileCheck2,
   Moon,
   PanelLeft,
   Plus,
+  Rows2,
   Save,
   Send,
   Sparkles,
@@ -20,6 +23,9 @@ import { ResponsePane } from "@/components/response/ResponsePane";
 import { ImportExportModal } from "@/components/modals/ImportExportModal";
 import { EvidenceStudioModal } from "@/components/evidence/EvidenceStudioModal";
 import { CommandPalette } from "@/components/modals/CommandPalette";
+import { ConfirmDialog } from "@/components/modals/ConfirmDialog";
+import { CollectionSettingsModal } from "@/components/modals/CollectionSettingsModal";
+import { VariableInput } from "@/components/common/VariableInput";
 import {
   getSavedSplashStyle,
   saveSplashStyle,
@@ -59,6 +65,7 @@ export function App() {
     environments,
     activeEnvironmentId,
     setActiveEnvironmentId,
+    collections,
     tabs,
     activeTabId,
     addTab,
@@ -67,6 +74,7 @@ export function App() {
     updateActiveSpec,
     sendActiveRequest,
     saveActiveRequestToCollection,
+    openSavedExampleTab,
     initWorkspace,
     setImportExportOpen,
     setEvidenceStudioOpen,
@@ -81,6 +89,11 @@ export function App() {
   const [showSplash, setShowSplash] = useState<boolean>(
     () => getSavedSplashStyle() !== "off"
   );
+  const [sidebarWidth, setSidebarWidth] = useState(264);
+  const [splitRatio, setSplitRatio] = useState(48); // % for request pane
+  const [splitDirection, setSplitDirection] = useState<"rows" | "cols">("rows");
+  const [examplesDropdownOpen, setExamplesDropdownOpen] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const activeEnv = environments.find(
@@ -133,6 +146,42 @@ export function App() {
     toggleSidebar,
   ]);
 
+  const startSidebarResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(460, Math.max(200, startW + (ev.clientX - startX)));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const startSplitResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const onMove = (ev: MouseEvent) => {
+      const pct =
+        splitDirection === "rows"
+          ? ((ev.clientY - rect.top) / rect.height) * 100
+          : ((ev.clientX - rect.left) / rect.width) * 100;
+      setSplitRatio(Math.min(78, Math.max(22, pct)));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   const handleUrlPaste = async (e: React.ClipboardEvent<HTMLInputElement>) => {
     const text = e.clipboardData.getData("text").trim();
     if (text.toLowerCase().startsWith("curl ")) {
@@ -159,6 +208,7 @@ export function App() {
       {showSplash && (
         <SplashScreen style={splashStyle} onDone={() => setShowSplash(false)} />
       )}
+
       {/* Top Toolbar */}
       <header className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5">
         <div className="flex items-center gap-2">
@@ -169,11 +219,7 @@ export function App() {
           >
             <PanelLeft className="h-4 w-4" />
           </button>
-          <img
-            src={postliteLogo}
-            alt="PostLite"
-            className="h-5 w-5 rounded"
-          />
+          <img src={postliteLogo} alt="PostLite" className="h-5 w-5 rounded" />
           <span className="font-semibold tracking-tight">PostLite</span>
           <button
             onClick={() => setCommandPaletteOpen(true)}
@@ -245,6 +291,19 @@ export function App() {
             Export
           </button>
           <button
+            onClick={() =>
+              setSplitDirection((d) => (d === "rows" ? "cols" : "rows"))
+            }
+            title="Toggle Horizontal / Vertical Split"
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            {splitDirection === "rows" ? (
+              <Columns2 className="h-4 w-4" />
+            ) : (
+              <Rows2 className="h-4 w-4" />
+            )}
+          </button>
+          <button
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             title="Toggle Light/Dark Theme"
             className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -260,7 +319,18 @@ export function App() {
 
       {/* Main 3-Pane Body */}
       <div className="flex min-h-0 flex-1">
-        {sidebarOpen && <Sidebar />}
+        {sidebarOpen && (
+          <>
+            <div style={{ width: sidebarWidth }} className="shrink-0 overflow-hidden">
+              <Sidebar />
+            </div>
+            <div
+              onMouseDown={startSidebarResize}
+              className="w-1 shrink-0 cursor-col-resize bg-[var(--border-subtle)] hover:bg-[var(--accent)]"
+              title="Drag to resize sidebar"
+            />
+          </>
+        )}
 
         <main className="flex min-w-0 flex-1 flex-col bg-[var(--bg-base)]">
           {/* Tab Bar */}
@@ -313,22 +383,70 @@ export function App() {
 
           {/* Request Title + URL Bar */}
           <div className="flex shrink-0 flex-col gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
-            <div className="flex items-center gap-2">
-              <input
-                value={activeTab.spec.name}
-                onChange={(e) => updateActiveSpec({ name: e.target.value })}
-                className="w-64 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-semibold outline-none focus:border-[var(--border-strong)] focus:bg-[var(--bg-base)]"
-                placeholder="Request Name"
-              />
-              {activeTab.kind === "example" && (
-                <span className="rounded bg-[var(--accent)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
-                  Saved Example View
-                </span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <input
+                  value={activeTab.spec.name}
+                  onChange={(e) => updateActiveSpec({ name: e.target.value })}
+                  className="w-64 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-semibold outline-none focus:border-[var(--border-strong)] focus:bg-[var(--bg-base)]"
+                  placeholder="Request Name"
+                />
+                {activeTab.kind === "example" && (
+                  <span className="rounded bg-[var(--accent)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                    Saved Example View
+                  </span>
+                )}
+              </div>
+
+              {activeTab.examples.length > 0 && (
+                <div className="relative">
+                  <button
+                    onClick={() => setExamplesDropdownOpen(!examplesDropdownOpen)}
+                    className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Bookmark className="h-3 w-3 text-[var(--accent)]" />
+                    Examples ({activeTab.examples.length})
+                  </button>
+                  {examplesDropdownOpen && (
+                    <div className="absolute right-0 top-full z-50 mt-1 w-64 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] py-1 text-xs shadow-2xl">
+                      {activeTab.examples.map((ex) => (
+                        <button
+                          key={ex.id}
+                          onClick={() => {
+                            const col =
+                              activeTab.collectionIndex !== undefined
+                                ? collections[activeTab.collectionIndex]
+                                : undefined;
+                            const parentItem = col?.collection.item.find(
+                              (i) => i.id === activeTab.spec.id
+                            ) ?? {
+                              id: activeTab.spec.id,
+                              name: activeTab.spec.name,
+                              response: [],
+                            };
+                            openSavedExampleTab(
+                              activeTab.collectionIndex ?? 0,
+                              parentItem,
+                              ex
+                            );
+                            setExamplesDropdownOpen(false);
+                          }}
+                          className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-hover)]"
+                        >
+                          <span className="truncate">{ex.name}</span>
+                          <span className="font-mono-code text-[10px] text-emerald-400">
+                            {ex.response.status_code}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
             <div className="flex items-center gap-2">
-              <div className="flex flex-1 items-center overflow-hidden rounded border border-[var(--border-strong)] bg-[var(--bg-base)] focus-within:border-[var(--accent)]">
+              <div className="flex flex-1 items-center rounded border border-[var(--border-strong)] bg-[var(--bg-base)] focus-within:border-[var(--accent)]">
                 <select
                   value={activeTab.spec.method}
                   onChange={(e) =>
@@ -349,13 +467,14 @@ export function App() {
                   ))}
                 </select>
                 <div className="h-5 w-px bg-[var(--border-subtle)]" />
-                <input
-                  type="text"
+                <VariableInput
                   value={activeTab.spec.url}
-                  onChange={(e) => updateActiveSpec({ url: e.target.value })}
+                  onChange={(url) => updateActiveSpec({ url })}
                   onPaste={handleUrlPaste}
+                  collectionIndex={activeTab.collectionIndex}
                   placeholder="Enter URL or paste cURL command (supports {{variables}})"
-                  className="h-8 flex-1 bg-transparent px-3 font-mono-code text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+                  className="h-8 flex-1"
+                  inputClassName="px-3"
                 />
               </div>
 
@@ -390,10 +509,35 @@ export function App() {
             </div>
           </div>
 
-          {/* Split Request / Response Workspace */}
-          <div className="grid min-h-0 flex-1 grid-rows-2 divide-y divide-[var(--border-subtle)]">
-            <RequestPane />
-            <ResponsePane />
+          {/* Resizable Split Request / Response Workspace */}
+          <div
+            ref={splitContainerRef}
+            className={`flex min-h-0 flex-1 ${
+              splitDirection === "rows" ? "flex-col" : "flex-row"
+            }`}
+          >
+            <div
+              style={
+                splitDirection === "rows"
+                  ? { height: `${splitRatio}%` }
+                  : { width: `${splitRatio}%` }
+              }
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+            >
+              <RequestPane />
+            </div>
+            <div
+              onMouseDown={startSplitResize}
+              className={
+                splitDirection === "rows"
+                  ? "h-1 shrink-0 cursor-row-resize bg-[var(--border-subtle)] hover:bg-[var(--accent)]"
+                  : "w-1 shrink-0 cursor-col-resize bg-[var(--border-subtle)] hover:bg-[var(--accent)]"
+              }
+              title="Drag to resize Request / Response panes"
+            />
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <ResponsePane />
+            </div>
           </div>
         </main>
       </div>
@@ -428,6 +572,8 @@ export function App() {
       <ImportExportModal />
       <EvidenceStudioModal />
       <CommandPalette />
+      <CollectionSettingsModal />
+      <ConfirmDialog />
     </div>
   );
 }

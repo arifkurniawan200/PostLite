@@ -142,6 +142,18 @@ impl SqliteStore {
         Ok(out)
     }
 
+    pub fn delete_history_entry(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute("DELETE FROM history_entries WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn clear_history(&self) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite mutex poisoned");
+        conn.execute("DELETE FROM history_entries", [])?;
+        Ok(())
+    }
+
     pub fn set_app_state(&self, key: &str, value: &str) -> Result<()> {
         let conn = self.conn.lock().expect("sqlite mutex poisoned");
         conn.execute(

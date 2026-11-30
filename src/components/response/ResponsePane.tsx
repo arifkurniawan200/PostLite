@@ -1,8 +1,18 @@
 import { useMemo, useState } from "react";
-import { Bookmark, CheckCircle2, Copy, FileCheck2, Play, XCircle } from "lucide-react";
+import {
+  Bookmark,
+  CheckCircle2,
+  Copy,
+  FileCheck2,
+  KeyRound,
+  Play,
+  Sparkles,
+  XCircle,
+} from "lucide-react";
 import { useAppStore } from "@/stores/appStore";
 import { CodeEditor } from "@/components/common/CodeEditor";
 import { generateCurlCommand } from "@/lib/ipc";
+import { detectJwtsInJsonBody } from "@/lib/jwt";
 
 type RespSubTab = "pretty" | "raw" | "headers" | "cookies" | "assertions" | "schema";
 
@@ -51,12 +61,15 @@ export function ResponsePane() {
     saveCurrentResponseAsExample,
     setEvidenceStudioOpen,
     replayExampleToRequest,
+    setVariableInActiveEnv,
+    addExtractorForActive,
     showToast,
   } = useAppStore();
 
   const [subTab, setSubTab] = useState<RespSubTab>("pretty");
   const [savingExample, setSavingExample] = useState(false);
   const [exampleName, setExampleName] = useState("");
+  const [dismissedJwtBanner, setDismissedJwtBanner] = useState(false);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const resp = activeTab.response;
@@ -80,8 +93,17 @@ export function ResponsePane() {
     [resp?.body]
   );
 
+  const detectedJwts = useMemo(
+    () => (resp?.body ? detectJwtsInJsonBody(resp.body) : []),
+    [resp?.body]
+  );
+  const primaryJwt = detectedJwts[0] ?? null;
+
   const handleCopyCurl = async () => {
-    const cmd = await generateCurlCommand(activeTab.spec, getActiveVariables());
+    const cmd = await generateCurlCommand(
+      activeTab.spec,
+      getActiveVariables(activeTab.collectionIndex)
+    );
     await navigator.clipboard.writeText(cmd);
     showToast("Copied cURL command to clipboard");
   };
@@ -176,6 +198,55 @@ export function ResponsePane() {
         </div>
       </div>
 
+      {/* 1-Click Auto-Detect JWT Banner */}
+      {resp && primaryJwt && !dismissedJwtBanner && (
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-3.5 w-3.5 text-cyan-400" />
+            <span>
+              JWT detected at{" "}
+              <code className="font-mono-code font-semibold text-cyan-300">
+                {primaryJwt.jsonPath}
+              </code>
+            </span>
+            <span className="rounded bg-black/20 px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
+              {primaryJwt.decoded.expiryLabel}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() =>
+                void setVariableInActiveEnv("jwt_token", primaryJwt.token, true)
+              }
+              className="rounded bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-cyan-400"
+            >
+              Set as {`{{jwt_token}}`}
+            </button>
+            <button
+              onClick={async () => {
+                await setVariableInActiveEnv("jwt_token", primaryJwt.token, true);
+                await addExtractorForActive({
+                  id: crypto.randomUUID(),
+                  enabled: true,
+                  source: "json_body",
+                  expression: primaryJwt.jsonPath,
+                  target_variable: "jwt_token",
+                });
+              }}
+              className="flex items-center gap-1 rounded border border-cyan-400/40 bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:bg-[var(--bg-hover)]"
+            >
+              <Sparkles className="h-3 w-3" /> Always Auto-Extract
+            </button>
+            <button
+              onClick={() => setDismissedJwtBanner(true)}
+              className="rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {savingExample && (
         <form
           onSubmit={async (e) => {
@@ -265,7 +336,7 @@ export function ResponsePane() {
               </div>
             )}
             {subTab === "assertions" && (
-              <div className="h-full overflow-y-auto space-y-1.5 p-1 text-xs">
+              <div className="h-full space-y-1.5 overflow-y-auto p-1 text-xs">
                 {activeTab.assertions.length === 0 ? (
                   <span className="text-[var(--text-muted)]">
                     No assertions configured. Add rules in the Assert tab above.

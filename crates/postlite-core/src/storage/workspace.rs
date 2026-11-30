@@ -166,6 +166,60 @@ pub fn save_automation_map(workspace_root: &Path, map: &AutomationMap) -> Result
     Ok(())
 }
 
+pub fn delete_workspace_collection(workspace_root: &Path, file_name: &str) -> Result<()> {
+    let (collections_dir, _, _) = ensure_workspace_dirs(workspace_root)?;
+    let safe_name = Path::new(file_name)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if safe_name.is_empty() {
+        return Ok(());
+    }
+    let path = collections_dir.join(safe_name);
+    if path.exists() && path.is_file() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+pub fn delete_workspace_environment(workspace_root: &Path, file_name: &str) -> Result<()> {
+    let (_, envs_dir, _) = ensure_workspace_dirs(workspace_root)?;
+    let safe_name = Path::new(file_name)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if safe_name.is_empty() {
+        return Ok(());
+    }
+    let path = envs_dir.join(safe_name);
+    if path.exists() && path.is_file() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+pub fn load_globals(workspace_root: &Path) -> Result<EnvironmentSpec> {
+    let _ = ensure_workspace_dirs(workspace_root)?;
+    let path = workspace_root.join("globals.postman_globals.json");
+    if !path.exists() {
+        return Ok(EnvironmentSpec {
+            id: "globals".to_string(),
+            name: "Globals".to_string(),
+            values: vec![],
+        });
+    }
+    let content = std::fs::read_to_string(path)?;
+    parse_postman_environment(&content)
+}
+
+pub fn save_globals(workspace_root: &Path, globals: &EnvironmentSpec) -> Result<()> {
+    let _ = ensure_workspace_dirs(workspace_root)?;
+    let path = workspace_root.join("globals.postman_globals.json");
+    let json = serialize_postman_environment(globals, false)?;
+    std::fs::write(path, json)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

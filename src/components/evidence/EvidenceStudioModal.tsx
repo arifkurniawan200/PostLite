@@ -217,7 +217,7 @@ export function EvidenceStudioModal() {
       smart_truncate_items: smartTruncate,
       include_headers: includeHeaders,
       include_curl: includeCurl,
-      resolved_variables: getActiveVariables(),
+      resolved_variables: getActiveVariables(activeTab.collectionIndex),
     })
       .then((built) => {
         if (!cancelled) setDoc(built);

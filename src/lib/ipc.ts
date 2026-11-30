@@ -32,6 +32,7 @@ export interface WorkspaceSnapshot {
   workspace_root: string;
   collections: LoadedCollectionFile[];
   environments: LoadedEnvironmentFile[];
+  globals: EnvironmentSpec;
   field_descriptions: Record<string, string>;
   automation_map: Record<string, RequestAutomationConfig>;
 }
@@ -54,6 +55,7 @@ export async function loadWorkspace(): Promise<WorkspaceSnapshot> {
       workspace_root: "Browser Preview",
       collections: [],
       environments: [],
+      globals: { id: "globals", name: "Globals", values: [] },
       field_descriptions: {},
       automation_map: {},
     };
@@ -66,6 +68,16 @@ export async function listHistory(limit = 100): Promise<HistoryEntry[]> {
   return invoke<HistoryEntry[]>("list_history", { limit });
 }
 
+export async function deleteHistoryEntry(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("delete_history_entry", { id });
+}
+
+export async function clearHistory(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("clear_history");
+}
+
 export async function saveCollection(
   fileName: string | null,
   collection: PostmanCollection
@@ -74,12 +86,27 @@ export async function saveCollection(
   return invoke<string>("save_collection", { fileName, collection });
 }
 
+export async function deleteCollectionFile(fileName: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("delete_collection", { fileName });
+}
+
 export async function saveEnvironment(
   fileName: string | null,
   environment: EnvironmentSpec
 ): Promise<string> {
   if (!isTauriRuntime()) return "";
   return invoke<string>("save_environment", { fileName, environment });
+}
+
+export async function deleteEnvironmentFile(fileName: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("delete_environment", { fileName });
+}
+
+export async function saveGlobals(globals: EnvironmentSpec): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("save_globals_cmd", { globals });
 }
 
 export async function saveDescriptions(

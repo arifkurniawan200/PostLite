@@ -17,10 +17,10 @@ use postlite_core::models::{
     EnvironmentSpec, HistoryEntry, HttpRequestSpec, HttpResponseData, VariableMap,
 };
 use postlite_core::storage::workspace::{
-    load_automation_map, load_field_descriptions, load_workspace_collections,
-    load_workspace_environments, save_automation_map, save_field_descriptions,
-    save_workspace_collection, save_workspace_environment, FieldDescriptionsMap,
-    LoadedCollectionFile, LoadedEnvironmentFile,
+    delete_workspace_collection, delete_workspace_environment, load_automation_map,
+    load_field_descriptions, load_globals, load_workspace_collections, load_workspace_environments,
+    save_automation_map, save_field_descriptions, save_globals, save_workspace_collection,
+    save_workspace_environment, FieldDescriptionsMap, LoadedCollectionFile, LoadedEnvironmentFile,
 };
 use postlite_core::storage::{ensure_workspace_dirs, SqliteStore};
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,7 @@ pub struct WorkspaceSnapshot {
     pub workspace_root: String,
     pub collections: Vec<LoadedCollectionFile>,
     pub environments: Vec<LoadedEnvironmentFile>,
+    pub globals: EnvironmentSpec,
     pub field_descriptions: FieldDescriptionsMap,
     pub automation_map: AutomationMap,
 }
@@ -112,16 +113,28 @@ fn list_history(state: tauri::State<'_, AppState>, limit: Option<usize>) -> Resu
 }
 
 #[tauri::command]
+fn delete_history_entry(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    state.store.delete_history_entry(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_history(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.store.clear_history().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn load_workspace(state: tauri::State<'_, AppState>) -> Result<WorkspaceSnapshot, String> {
     let root = state.workspace_root.lock().unwrap().clone();
     let collections = load_workspace_collections(&root).map_err(|e| e.to_string())?;
     let environments = load_workspace_environments(&root).map_err(|e| e.to_string())?;
+    let globals = load_globals(&root).map_err(|e| e.to_string())?;
     let field_descriptions = load_field_descriptions(&root).map_err(|e| e.to_string())?;
     let automation_map = load_automation_map(&root).map_err(|e| e.to_string())?;
     Ok(WorkspaceSnapshot {
         workspace_root: root.to_string_lossy().to_string(),
         collections,
         environments,
+        globals,
         field_descriptions,
         automation_map,
     })
@@ -140,15 +153,42 @@ fn save_collection(
 }
 
 #[tauri::command]
+fn delete_collection(
+    state: tauri::State<'_, AppState>,
+    file_name: String,
+) -> Result<(), String> {
+    let root = state.workspace_root.lock().unwrap().clone();
+    delete_workspace_collection(&root, &file_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn save_environment(
     state: tauri::State<'_, AppState>,
     file_name: Option<String>,
     environment: EnvironmentSpec,
 ) -> Result<String, String> {
     let root = state.workspace_root.lock().unwrap().clone();
-    let path = save_workspace_environment(&root, file_name.as_deref(), &environment, true)
+    let path = save_workspace_environment(&root, file_name.as_deref(), &environment, false)
         .map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn delete_environment(
+    state: tauri::State<'_, AppState>,
+    file_name: String,
+) -> Result<(), String> {
+    let root = state.workspace_root.lock().unwrap().clone();
+    delete_workspace_environment(&root, &file_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_globals_cmd(
+    state: tauri::State<'_, AppState>,
+    globals: EnvironmentSpec,
+) -> Result<(), String> {
+    let root = state.workspace_root.lock().unwrap().clone();
+    save_globals(&root, &globals).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -259,9 +299,14 @@ pub fn run() {
             get_app_info,
             send_http_request,
             list_history,
+            delete_history_entry,
+            clear_history,
             load_workspace,
             save_collection,
+            delete_collection,
             save_environment,
+            delete_environment,
+            save_globals_cmd,
             save_descriptions,
             save_automation,
             import_postman_collection_json,
