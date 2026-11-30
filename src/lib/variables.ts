@@ -5,7 +5,7 @@ import type {
   PostmanItem,
 } from "@/types/postlite";
 
-export type VariableScope = "environment" | "collection" | "global";
+export type VariableScope = "environment" | "collection" | "global" | "dynamic";
 
 export interface ResolvedVariableInfo {
   key: string;
@@ -17,12 +17,30 @@ export interface ResolvedVariableInfo {
 
 export type ResolvedVariableMap = Record<string, ResolvedVariableInfo>;
 
+export const DYNAMIC_VARIABLES: Array<{ key: string; sample: string; desc: string }> = [
+  { key: "$uuid", sample: "e.g. 550e8400-e29b-...", desc: "Random UUID v4" },
+  { key: "$timestamp", sample: "e.g. 1795999000", desc: "Unix epoch seconds" },
+  { key: "$isoTimestamp", sample: "e.g. 2026-11-29T17:10Z", desc: "ISO-8601 UTC timestamp" },
+  { key: "$randomInt", sample: "e.g. 482910", desc: "Random integer 0..999999" },
+  { key: "$randomEmail", sample: "e.g. user_4921@example.com", desc: "Random test email" },
+];
+
 export function buildResolvedVariableMap(opts: {
   globals?: EnvironmentSpec | null;
   collection?: PostmanCollection | null;
   activeEnv?: EnvironmentSpec | null;
 }): ResolvedVariableMap {
   const map: ResolvedVariableMap = {};
+
+  for (const d of DYNAMIC_VARIABLES) {
+    map[d.key] = {
+      key: d.key,
+      value: `${d.desc} (${d.sample})`,
+      scope: "dynamic",
+      sourceName: "Built-in Dynamic",
+      isSecret: false,
+    };
+  }
 
   if (opts.globals) {
     for (const v of opts.globals.values) {
@@ -67,6 +85,40 @@ export function buildResolvedVariableMap(opts: {
   }
 
   return map;
+}
+
+export function splitBaseUrlAndQueryParams(rawUrl: string): {
+  baseUrl: string;
+  params: Array<{ key: string; value: string; enabled: boolean }>;
+} | null {
+  const qIdx = rawUrl.indexOf("?");
+  if (qIdx === -1) return null;
+  const baseUrl = rawUrl.slice(0, qIdx);
+  const queryStr = rawUrl.slice(qIdx + 1);
+  if (!queryStr) return { baseUrl, params: [] };
+  const params = queryStr
+    .split("&")
+    .filter((pair) => pair.length > 0)
+    .map((pair) => {
+      const eq = pair.indexOf("=");
+      if (eq === -1) {
+        return { key: decodeURIComponentSafe(pair), value: "", enabled: true };
+      }
+      return {
+        key: decodeURIComponentSafe(pair.slice(0, eq)),
+        value: decodeURIComponentSafe(pair.slice(eq + 1)),
+        enabled: true,
+      };
+    });
+  return { baseUrl, params };
+}
+
+function decodeURIComponentSafe(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
 export function toPlainVariableMap(

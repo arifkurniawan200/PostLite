@@ -628,6 +628,143 @@ pub fn export_docx(doc: &EvidenceDocument, output_path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn export_xlsx(doc: &EvidenceDocument, output_path: &Path) -> Result<()> {
+    use rust_xlsxwriter::{Color, Format, Workbook};
+
+    let mut workbook = Workbook::new();
+    let header_fmt = Format::new()
+        .set_bold()
+        .set_background_color(Color::RGB(0xE2E8F0))
+        .set_border(rust_xlsxwriter::FormatBorder::Thin);
+    let cell_fmt = Format::new().set_text_wrap();
+
+    // 1. Summary Sheet
+    let summary = workbook.add_worksheet();
+    summary
+        .set_name("Summary")
+        .map_err(|e| crate::error::PostLiteError::Validation(e.to_string()))?;
+    for (col, title) in [
+        "No",
+        "Scenario",
+        "Method",
+        "URL",
+        "Status",
+        "Latency (ms)",
+        "Size (B)",
+        "Assertions",
+        "Timestamp (UTC)",
+    ]
+    .iter()
+    .enumerate()
+    {
+        summary
+            .write_string_with_format(0, col as u16, *title, &header_fmt)
+            .map_err(|e| crate::error::PostLiteError::Validation(e.to_string()))?;
+    }
+
+    for (idx, sc) in doc.scenarios.iter().enumerate() {
+        let row = (idx + 1) as u32;
+        let assert_summary = if sc.assertions.is_empty() {
+            "-".to_string()
+        } else {
+            let passed = sc.assertions.iter().filter(|a| a.passed).count();
+            format!("{passed}/{} PASS", sc.assertions.len())
+        };
+        let _ = summary.write_number(row, 0, (idx + 1) as f64);
+        let _ = summary.write_string(row, 1, &sc.scenario_name);
+        let _ = summary.write_string(row, 2, &sc.method);
+        let _ = summary.write_string(row, 3, &sc.url);
+        let _ = summary.write_string(row, 4, format!("{} {}", sc.status_code, sc.status_text));
+        let _ = summary.write_number(row, 5, sc.duration_ms as f64);
+        let _ = summary.write_number(row, 6, sc.size_bytes as f64);
+        let _ = summary.write_string(row, 7, assert_summary);
+        let _ = summary.write_string(row, 8, &sc.timestamp_utc);
+    }
+    let _ = summary.set_column_width(1, 28);
+    let _ = summary.set_column_width(3, 46);
+    let _ = summary.set_column_width(8, 24);
+
+    // Helper for Data Dictionary sheets
+    let write_dict_sheet = |wb: &mut Workbook,
+                            sheet_name: &str,
+                            rows_fn: &dyn Fn(&EvidenceScenario) -> &[DataDictionaryRow]|
+     -> Result<()> {
+        let ws = wb
+            .add_worksheet()
+            .set_name(sheet_name)
+            .map_err(|e| crate::error::PostLiteError::Validation(e.to_string()))?;
+        for (col, title) in [
+            "Scenario",
+            "No",
+            "Field Path",
+            "Data Type",
+            "Format",
+            "Info",
+            "Sample Value",
+            "Description",
+        ]
+        .iter()
+        .enumerate()
+        {
+            ws.write_string_with_format(0, col as u16, *title, &header_fmt)
+                .map_err(|e| crate::error::PostLiteError::Validation(e.to_string()))?;
+        }
+        let mut row_idx = 1u32;
+        for sc in &doc.scenarios {
+            for r in rows_fn(sc) {
+                let _ = ws.write_string(row_idx, 0, &sc.scenario_name);
+                let _ = ws.write_number(row_idx, 1, r.index as f64);
+                let _ = ws.write_string(row_idx, 2, &r.field_path);
+                let _ = ws.write_string(row_idx, 3, &r.data_type);
+                let _ = ws.write_string(row_idx, 4, &r.detected_format);
+                let _ = ws.write_string(row_idx, 5, &r.nullable_info);
+                let _ = ws.write_string(row_idx, 6, &r.sample_value);
+                let _ = ws.write_string(row_idx, 7, &r.description);
+                row_idx += 1;
+            }
+        }
+        let _ = ws.set_column_width(0, 26);
+        let _ = ws.set_column_width(2, 32);
+        let _ = ws.set_column_width(3, 16);
+        let _ = ws.set_column_width(6, 30);
+        let _ = ws.set_column_width(7, 34);
+        Ok(())
+    };
+
+    write_dict_sheet(&mut workbook, "Request Fields", &|sc| &sc.request_body_rows)?;
+    write_dict_sheet(&mut workbook, "Response Fields", &|sc| &sc.response_body_rows)?;
+
+    // 4. Payloads Sheet
+    let payloads = workbook
+        .add_worksheet()
+        .set_name("Payloads")
+        .map_err(|e| crate::error::PostLiteError::Validation(e.to_string()))?;
+    for (col, title) in ["Scenario", "Request Payload", "Response Payload", "cURL"]
+        .iter()
+        .enumerate()
+    {
+        payloads
+            .write_string_with_format(0, col as u16, *title, &header_fmt)
+            .map_err(|e| crate::error::PostLiteError::Validation(e.to_string()))?;
+    }
+    for (idx, sc) in doc.scenarios.iter().enumerate() {
+        let row = (idx + 1) as u32;
+        let _ = payloads.write_string(row, 0, &sc.scenario_name);
+        let _ = payloads.write_string_with_format(row, 1, &sc.pretty_request_body, &cell_fmt);
+        let _ = payloads.write_string_with_format(row, 2, &sc.pretty_response_body, &cell_fmt);
+        let _ = payloads.write_string_with_format(row, 3, &sc.curl_command, &cell_fmt);
+    }
+    let _ = payloads.set_column_width(0, 26);
+    let _ = payloads.set_column_width(1, 48);
+    let _ = payloads.set_column_width(2, 48);
+    let _ = payloads.set_column_width(3, 48);
+
+    workbook
+        .save(output_path)
+        .map_err(|e| crate::error::PostLiteError::Validation(format!("XLSX save error: {e}")))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,5 +832,11 @@ mod tests {
         assert!(docx_path.exists());
         let bytes = std::fs::read(&docx_path).unwrap();
         assert!(bytes.starts_with(b"PK")); // Valid OOXML ZIP header
+
+        let xlsx_path = dir.path().join("evidence.xlsx");
+        export_xlsx(&doc, &xlsx_path).expect("export xlsx");
+        assert!(xlsx_path.exists());
+        let xbytes = std::fs::read(&xlsx_path).unwrap();
+        assert!(xbytes.starts_with(b"PK")); // Valid OOXML ZIP header
     }
 }

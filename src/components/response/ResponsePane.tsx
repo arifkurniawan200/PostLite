@@ -2,21 +2,91 @@ import { useMemo, useState } from "react";
 import {
   Bookmark,
   CheckCircle2,
+  Code2,
   Copy,
   FileCheck2,
   KeyRound,
   Play,
+  RefreshCw,
+  Search,
   Sparkles,
   XCircle,
 } from "lucide-react";
 import { useAppStore } from "@/stores/appStore";
 import { CodeEditor } from "@/components/common/CodeEditor";
+import { CodeSnippetModal } from "@/components/modals/CodeSnippetModal";
 import { generateCurlCommand } from "@/lib/ipc";
 import { detectJwtsInJsonBody } from "@/lib/jwt";
+import { diffJsonStrings } from "@/lib/diff";
 
-type RespSubTab = "pretty" | "raw" | "headers" | "cookies" | "assertions" | "schema";
+type RespSubTab =
+  | "pretty"
+  | "raw"
+  | "headers"
+  | "cookies"
+  | "assertions"
+  | "schema"
+  | "diff";
 
-function quickAnalyzeJsonRows(body: string): Array<{ path: string; type: string; sample: string }> {
+function evaluateJsonPathFilter(body: string, expr: string): string {
+  const q = expr.trim();
+  if (!q) return body;
+  try {
+    const root = JSON.parse(body);
+    if (!q.startsWith("$")) {
+      // Plain text line filter
+      const lines = JSON.stringify(root, null, 2)
+        .split("\n")
+        .filter((l) => l.toLowerCase().includes(q.toLowerCase()));
+      return lines.join("\n") || "// No matching lines";
+    }
+    const stripped = q.replace(/^\$\.?/, "");
+    if (!stripped) return JSON.stringify(root, null, 2);
+    let current: unknown = root;
+    for (const seg of stripped.split(".")) {
+      if (!seg) continue;
+      if (seg.includes("[*]")) {
+        const key = seg.replace("[*]", "");
+        if (key && current && typeof current === "object") {
+          current = (current as Record<string, unknown>)[key];
+        }
+        if (Array.isArray(current)) {
+          continue;
+        }
+      }
+      if (seg.includes("[")) {
+        const [k, idxPart] = seg.split("[");
+        const idx = parseInt(idxPart.replace("]", ""), 10);
+        if (k && current && typeof current === "object") {
+          current = (current as Record<string, unknown>)[k];
+        }
+        if (Array.isArray(current)) current = current[idx];
+      } else if (Array.isArray(current)) {
+        current = current.map((item) =>
+          item && typeof item === "object"
+            ? (item as Record<string, unknown>)[seg]
+            : undefined
+        );
+      } else if (current && typeof current === "object") {
+        current = (current as Record<string, unknown>)[seg];
+      } else {
+        current = undefined;
+      }
+    }
+    return current === undefined
+      ? "// Path not found"
+      : JSON.stringify(current, null, 2);
+  } catch {
+    return body
+      .split("\n")
+      .filter((l) => l.toLowerCase().includes(q.toLowerCase()))
+      .join("\n");
+  }
+}
+
+function quickAnalyzeJsonRows(
+  body: string
+): Array<{ path: string; type: string; sample: string }> {
   try {
     const parsed = JSON.parse(body);
     const rows: Array<{ path: string; type: string; sample: string }> = [];
@@ -57,12 +127,14 @@ export function ResponsePane() {
     tabs,
     activeTabId,
     theme,
+    authLoginRef,
     getActiveVariables,
     saveCurrentResponseAsExample,
     setEvidenceStudioOpen,
     replayExampleToRequest,
     setVariableInActiveEnv,
     addExtractorForActive,
+    rerunLoginAndRetryActive,
     showToast,
   } = useAppStore();
 
@@ -70,6 +142,9 @@ export function ResponsePane() {
   const [savingExample, setSavingExample] = useState(false);
   const [exampleName, setExampleName] = useState("");
   const [dismissedJwtBanner, setDismissedJwtBanner] = useState(false);
+  const [snippetOpen, setSnippetOpen] = useState(false);
+  const [responseFilter, setResponseFilter] = useState("");
+  const [diffExampleId, setDiffExampleId] = useState<string>("");
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const resp = activeTab.response;
@@ -88,6 +163,11 @@ export function ResponsePane() {
     }
   }, [resp?.body]);
 
+  const displayedPrettyBody = useMemo(() => {
+    if (!responseFilter.trim()) return prettyBody;
+    return evaluateJsonPathFilter(resp?.body || "", responseFilter);
+  }, [prettyBody, resp?.body, responseFilter]);
+
   const schemaRows = useMemo(
     () => (resp?.body ? quickAnalyzeJsonRows(resp.body) : []),
     [resp?.body]
@@ -98,6 +178,19 @@ export function ResponsePane() {
     [resp?.body]
   );
   const primaryJwt = detectedJwts[0] ?? null;
+
+  const selectedExample = useMemo(() => {
+    if (activeTab.examples.length === 0) return null;
+    return (
+      activeTab.examples.find((e) => e.id === diffExampleId) ??
+      activeTab.examples[0]
+    );
+  }, [activeTab.examples, diffExampleId]);
+
+  const diffResult = useMemo(() => {
+    if (!resp || !selectedExample) return null;
+    return diffJsonStrings(selectedExample.response.body, resp.body);
+  }, [resp, selectedExample]);
 
   const handleCopyCurl = async () => {
     const cmd = await generateCurlCommand(
@@ -120,6 +213,7 @@ export function ResponsePane() {
               ["cookies", `Cookies (${resp?.cookies.length ?? 0})`],
               ["assertions", `Assertions (${activeTab.assertions.length})`],
               ["schema", "Schema Table"],
+              ["diff", `Diff (${activeTab.examples.length})`],
             ] as Array<[RespSubTab, string]>
           ).map(([key, label]) => (
             <button
@@ -136,7 +230,7 @@ export function ResponsePane() {
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {resp && (
             <div className="tabular-nums text-[11px]">
               <span
@@ -153,6 +247,14 @@ export function ResponsePane() {
               </span>
             </div>
           )}
+
+          <button
+            onClick={() => setSnippetOpen(true)}
+            className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] hover:bg-[var(--bg-hover)]"
+            title="Code Snippets (JS, Go, Python, PHP, C#)"
+          >
+            <Code2 className="h-3 w-3" /> Code
+          </button>
 
           <button
             onClick={handleCopyCurl}
@@ -197,6 +299,22 @@ export function ResponsePane() {
           )}
         </div>
       </div>
+
+      {/* 401 Auto-Refresh JWT Banner */}
+      {resp && (resp.status_code === 401 || resp.status_code === 403) && authLoginRef && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs">
+          <span>
+            Received <strong>{resp.status_code}</strong>. Your JWT may be expired — re-run{" "}
+            <strong>{authLoginRef.spec.name}</strong> and retry?
+          </span>
+          <button
+            onClick={() => void rerunLoginAndRetryActive()}
+            className="flex items-center gap-1 rounded bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400"
+          >
+            <RefreshCw className="h-3 w-3" /> Re-run Login &amp; Retry
+          </button>
+        </div>
+      )}
 
       {/* 1-Click Auto-Detect JWT Banner */}
       {resp && primaryJwt && !dismissedJwtBanner && (
@@ -295,12 +413,35 @@ export function ResponsePane() {
         ) : (
           <>
             {subTab === "pretty" && (
-              <CodeEditor
-                value={prettyBody}
-                readOnly
-                language={prettyBody.trimStart().startsWith("<") ? "xml" : "json"}
-                dark={isDark}
-              />
+              <div className="flex h-full flex-col gap-1.5">
+                <div className="flex items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs">
+                  <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <input
+                    value={responseFilter}
+                    onChange={(e) => setResponseFilter(e.target.value)}
+                    placeholder="Filter text or JSONPath (e.g. $.data.items[*].id)"
+                    className="w-full bg-transparent font-mono-code text-[11px] outline-none placeholder:text-[var(--text-muted)]"
+                  />
+                  {responseFilter && (
+                    <button
+                      onClick={() => setResponseFilter("")}
+                      className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="min-h-0 flex-1">
+                  <CodeEditor
+                    value={displayedPrettyBody}
+                    readOnly
+                    language={
+                      displayedPrettyBody.trimStart().startsWith("<") ? "xml" : "json"
+                    }
+                    dark={isDark}
+                  />
+                </div>
+              </div>
             )}
             {subTab === "raw" && (
               <CodeEditor value={resp.body} readOnly language="text" dark={isDark} />
@@ -397,9 +538,104 @@ export function ResponsePane() {
                 </table>
               </div>
             )}
+            {subTab === "diff" && (
+              <div className="flex h-full flex-col gap-2 overflow-hidden text-xs">
+                {activeTab.examples.length === 0 ? (
+                  <div className="flex h-full items-center justify-center text-[var(--text-muted)]">
+                    Save an Example first to compare Expected vs Actual responses.
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[var(--text-secondary)]">
+                        Compare Actual against Saved Example:
+                      </span>
+                      <select
+                        value={selectedExample?.id ?? ""}
+                        onChange={(e) => setDiffExampleId(e.target.value)}
+                        className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2"
+                      >
+                        {activeTab.examples.map((ex) => (
+                          <option key={ex.id} value={ex.id}>
+                            {ex.name} ({ex.response.status_code})
+                          </option>
+                        ))}
+                      </select>
+                      {diffResult && !diffResult.parseError && (
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          {diffResult.entries.length === 0
+                            ? "Exact JSON match!"
+                            : `${diffResult.entries.length} difference(s)`}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-h-0 flex-1 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                      {diffResult?.parseError ? (
+                        <div className="p-3 text-amber-400">
+                          Non-JSON diff fallback: {diffResult.parseError}
+                        </div>
+                      ) : diffResult && diffResult.entries.length === 0 ? (
+                        <div className="p-4 text-center text-emerald-400">
+                          No structural or value differences between Expected Example and Actual Response.
+                        </div>
+                      ) : (
+                        <table className="w-full border-collapse text-left text-xs">
+                          <thead className="sticky top-0 bg-[var(--bg-elevated)] text-[11px] text-[var(--text-secondary)]">
+                            <tr>
+                              <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
+                                Path
+                              </th>
+                              <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
+                                Change
+                              </th>
+                              <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
+                                Expected (Example)
+                              </th>
+                              <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
+                                Actual (Live)
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="font-mono-code text-[11px]">
+                            {diffResult?.entries.map((d, idx) => (
+                              <tr key={idx} className="hover:bg-[var(--bg-hover)]">
+                                <td className="border-b border-[var(--border-subtle)] px-2.5 py-1 text-[var(--accent)]">
+                                  {d.path}
+                                </td>
+                                <td className="border-b border-[var(--border-subtle)] px-2.5 py-1">
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      d.kind === "missing_key" || d.kind === "type_mismatch"
+                                        ? "bg-rose-500/15 text-rose-400"
+                                        : d.kind === "extra_key"
+                                        ? "bg-emerald-500/15 text-emerald-400"
+                                        : "bg-amber-500/15 text-amber-400"
+                                    }`}
+                                  >
+                                    {d.kind}
+                                  </span>
+                                </td>
+                                <td className="border-b border-[var(--border-subtle)] px-2.5 py-1 text-[var(--text-secondary)]">
+                                  {d.expected}
+                                </td>
+                                <td className="border-b border-[var(--border-subtle)] px-2.5 py-1 text-[var(--text-primary)]">
+                                  {d.actual}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>
+
+      <CodeSnippetModal open={snippetOpen} onClose={() => setSnippetOpen(false)} />
     </section>
   );
 }

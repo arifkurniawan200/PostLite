@@ -4,6 +4,8 @@ import { useAppStore } from "@/stores/appStore";
 import {
   exportPostmanCollectionJson,
   exportPostmanEnvironmentJson,
+  importHarJson,
+  importOpenApiSpec,
   importPostmanCollectionJson,
   importPostmanEnvironmentJson,
   parseCurlCommand,
@@ -38,7 +40,7 @@ export function ImportExportModal() {
     setError(null);
     const trimmed = rawInput.trim();
     if (!trimmed) {
-      setError("Please paste Postman JSON or a cURL command.");
+      setError("Please paste Postman JSON, OpenAPI YAML/JSON, HAR, or a cURL command.");
       return;
     }
 
@@ -47,6 +49,14 @@ export function ImportExportModal() {
         const spec = await parseCurlCommand(trimmed);
         addTab(spec);
         showToast("Imported cURL command into new tab");
+        setImportExportOpen(false);
+        return;
+      }
+
+      if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+        // YAML OpenAPI / Swagger
+        const col = await importOpenApiSpec(trimmed);
+        await importPostmanCollection(col);
         setImportExportOpen(false);
         return;
       }
@@ -60,8 +70,18 @@ export function ImportExportModal() {
         const env = await importPostmanEnvironmentJson(trimmed);
         await importEnvironment(env);
         setImportExportOpen(false);
+      } else if (parsed.openapi || parsed.swagger) {
+        const col = await importOpenApiSpec(trimmed);
+        await importPostmanCollection(col);
+        setImportExportOpen(false);
+      } else if (parsed.log && typeof parsed.log === "object") {
+        const col = await importHarJson(trimmed);
+        await importPostmanCollection(col);
+        setImportExportOpen(false);
       } else {
-        setError("Unrecognized JSON format. Expected Postman Collection v2.1 or Environment.");
+        setError(
+          "Unrecognized format. Supported: Postman v2.1, Environment, OpenAPI/Swagger, HAR, or cURL."
+        );
       }
     } catch (err) {
       setError(String(err));
@@ -141,13 +161,13 @@ export function ImportExportModal() {
             <>
               <div className="flex items-center justify-between">
                 <span className="text-[var(--text-secondary)]">
-                  Supports Postman Collection v2.1, Postman Environment, or cURL (Bash/CMD).
+                  Supports Postman v2.1, Environment, OpenAPI 3 / Swagger 2 (JSON/YAML), HAR, or cURL.
                 </span>
                 <label className="cursor-pointer rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 font-medium hover:bg-[var(--bg-hover)]">
-                  Choose JSON File
+                  Choose File
                   <input
                     type="file"
-                    accept=".json,.txt"
+                    accept=".json,.yaml,.yml,.har,.txt"
                     className="hidden"
                     onChange={(e) => handleFileUpload(e.target.files?.[0])}
                   />
@@ -157,7 +177,7 @@ export function ImportExportModal() {
                 value={rawInput}
                 onChange={(e) => setRawInput(e.target.value)}
                 rows={10}
-                placeholder='Paste Postman Collection v2.1 JSON, Environment JSON, or "curl -X POST https://..."'
+                placeholder='Paste Postman Collection v2.1, Environment, OpenAPI YAML/JSON, HAR, or "curl -X POST https://..."'
                 className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-base)] p-2.5 font-mono-code text-xs outline-none focus:border-[var(--accent)]"
               />
               {error && (

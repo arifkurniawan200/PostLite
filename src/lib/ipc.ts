@@ -200,9 +200,28 @@ export async function exportEvidenceRichHtml(doc: EvidenceDocument): Promise<str
   return invoke<string>("export_evidence_rich_html_cmd", { doc });
 }
 
+export async function setWorkspaceRoot(path: string): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("set_workspace_root", { path });
+}
+
+export async function importOpenApiSpec(content: string): Promise<PostmanCollection> {
+  return invoke<PostmanCollection>("import_openapi_spec", { content });
+}
+
+export async function importHarJson(content: string): Promise<PostmanCollection> {
+  return invoke<PostmanCollection>("import_har_json", { content });
+}
+
 export async function exportEvidenceDocx(
   doc: EvidenceDocument,
   outputPath: string
 ): Promise<void> {
   return invoke("export_evidence_docx_cmd", { doc, outputPath });
+}
+
+export async function exportEvidenceXlsx(
+  doc: EvidenceDocument,
+  outputPath: string
+): Promise<void> {
+  return invoke("export_evidence_xlsx_cmd", { doc, outputPath });
 }

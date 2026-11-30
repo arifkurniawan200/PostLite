@@ -3,14 +3,15 @@ use postlite_core::automation::{
     VariableExtractorRule, VisualAssertionRule,
 };
 use postlite_core::codec::curl::{parse_curl, to_curl};
+use postlite_core::codec::openapi_har::{import_har_to_postman, import_openapi_to_postman};
 use postlite_core::codec::postman::{
     parse_postman_collection, parse_postman_environment, serialize_postman_collection,
     serialize_postman_environment, PostmanCollection,
 };
 use postlite_core::codec::secret_scanner::{scan_collection_secrets, SecretFinding};
 use postlite_core::evidence::exporters::{
-    build_evidence_document, export_docx, export_markdown, export_rich_html, EvidenceBuildOptions,
-    EvidenceDocument, EvidenceScenarioInput,
+    build_evidence_document, export_docx, export_markdown, export_rich_html, export_xlsx,
+    EvidenceBuildOptions, EvidenceDocument, EvidenceScenarioInput,
 };
 use postlite_core::http::execute_request;
 use postlite_core::models::{
@@ -274,6 +275,38 @@ fn export_evidence_docx_cmd(doc: EvidenceDocument, output_path: String) -> Resul
     export_docx(&doc, &PathBuf::from(output_path)).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn export_evidence_xlsx_cmd(doc: EvidenceDocument, output_path: String) -> Result<(), String> {
+    export_xlsx(&doc, &PathBuf::from(output_path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_openapi_spec(content: String) -> Result<PostmanCollection, String> {
+    import_openapi_to_postman(&content).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_har_json(content: String) -> Result<PostmanCollection, String> {
+    import_har_to_postman(&content).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_workspace_root(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<WorkspaceSnapshot, String> {
+    let next_root = PathBuf::from(path);
+    ensure_workspace_dirs(&next_root).map_err(|e| e.to_string())?;
+    {
+        let mut guard = state.workspace_root.lock().unwrap();
+        *guard = next_root.clone();
+    }
+    let _ = state
+        .store
+        .set_app_state("workspace_root", &next_root.to_string_lossy());
+    load_workspace(state)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let data_dir = dirs::data_dir()
@@ -282,9 +315,16 @@ pub fn run() {
     let db_path = data_dir.join("postlite.db");
     let store = Arc::new(SqliteStore::open(&db_path).expect("failed to initialize SQLite store"));
 
-    let workspace_root = dirs::document_dir()
+    let default_root = dirs::document_dir()
         .unwrap_or_else(|| data_dir.clone())
         .join("PostLiteWorkspace");
+    let workspace_root = store
+        .get_app_state("workspace_root")
+        .ok()
+        .flatten()
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(default_root);
     let _ = ensure_workspace_dirs(&workspace_root);
 
     tauri::Builder::default()
@@ -302,6 +342,7 @@ pub fn run() {
             delete_history_entry,
             clear_history,
             load_workspace,
+            set_workspace_root,
             save_collection,
             delete_collection,
             save_environment,
@@ -314,12 +355,15 @@ pub fn run() {
             scan_collection_for_secrets,
             import_postman_environment_json,
             export_postman_environment_json,
+            import_openapi_spec,
+            import_har_json,
             parse_curl_command,
             generate_curl_command,
             build_evidence,
             export_evidence_markdown_cmd,
             export_evidence_rich_html_cmd,
             export_evidence_docx_cmd,
+            export_evidence_xlsx_cmd,
         ])
         .setup(|app| {
             let _window = app.get_webview_window("main");

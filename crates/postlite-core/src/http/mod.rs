@@ -8,11 +8,28 @@ use regex::Regex;
 use reqwest::multipart;
 use std::time::{Duration, Instant};
 
-/// Interpolates `{{var_name}}` placeholders using the provided variable map.
+/// Interpolates `{{var_name}}` placeholders using the provided variable map and built-in dynamic variables.
+pub fn resolve_dynamic_variable(name: &str) -> Option<String> {
+    match name {
+        "$uuid" | "$guid" => Some(uuid::Uuid::new_v4().to_string()),
+        "$timestamp" => Some(Utc::now().timestamp().to_string()),
+        "$isoTimestamp" => Some(Utc::now().to_rfc3339()),
+        "$randomInt" => Some(fastrand::u32(0..1_000_000).to_string()),
+        "$randomEmail" => Some(format!(
+            "user_{}@example.com",
+            fastrand::u32(10000..99999)
+        )),
+        _ => None,
+    }
+}
+
 pub fn interpolate_variables(input: &str, vars: &VariableMap) -> String {
-    let re = Regex::new(r"\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}").expect("valid regex");
+    let re = Regex::new(r"\{\{\s*(\$?[a-zA-Z0-9_.\-]+)\s*\}\}").expect("valid regex");
     re.replace_all(input, |caps: &regex::Captures| {
         let key = &caps[1];
+        if let Some(dyn_val) = resolve_dynamic_variable(key) {
+            return dyn_val;
+        }
         vars.get(key)
             .cloned()
             .unwrap_or_else(|| caps[0].to_string())
@@ -274,6 +291,16 @@ mod tests {
         vars.insert("base_url".to_string(), "https://api.example.com".to_string());
         let out = interpolate_variables("{{base_url}}/v1/users/{{user_id}}", &vars);
         assert_eq!(out, "https://api.example.com/v1/users/{{user_id}}");
+    }
+
+    #[test]
+    fn resolves_dynamic_variables() {
+        let out = interpolate_variables(
+            "id={{$uuid}}&ts={{$timestamp}}&iso={{$isoTimestamp}}&n={{$randomInt}}&email={{$randomEmail}}",
+            &VariableMap::new(),
+        );
+        assert!(!out.contains("{{$"));
+        assert!(out.contains("@example.com"));
     }
 
     #[test]

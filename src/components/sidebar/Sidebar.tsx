@@ -12,6 +12,7 @@ import {
   Globe,
   History,
   MoreHorizontal,
+  Play,
   Plus,
   Search,
   Settings2,
@@ -76,7 +77,7 @@ function CollectionNode({
   onContextMenu: (e: React.MouseEvent, target: ContextMenuTarget) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
-  const { openRequestItem, openSavedExampleTab } = useAppStore();
+  const { openRequestItem, openSavedExampleTab, moveItemInCollection } = useAppStore();
 
   const isFolder = Array.isArray(item.item);
   const examples = (item.response || []).map((r) =>
@@ -96,6 +97,27 @@ function CollectionNode({
     return (
       <div>
         <div
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData(
+              "application/x-postlite-item",
+              JSON.stringify({ colIdx, itemId })
+            );
+          }}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            const raw = e.dataTransfer.getData("application/x-postlite-item");
+            if (!raw) return;
+            try {
+              const payload = JSON.parse(raw) as { colIdx: number; itemId: string };
+              if (payload.colIdx === colIdx && payload.itemId !== itemId) {
+                void moveItemInCollection(colIdx, payload.itemId, itemId);
+              }
+            } catch {
+              // ignore
+            }
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
             onContextMenu(e, { kind: "folder", colIdx, item });
@@ -166,6 +188,13 @@ function CollectionNode({
   return (
     <div>
       <div
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData(
+            "application/x-postlite-item",
+            JSON.stringify({ colIdx, itemId })
+          );
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           onContextMenu(e, { kind: "request", colIdx, item });
@@ -288,6 +317,7 @@ export function Sidebar() {
     renameItemInCollection,
     duplicateItemInCollection,
     deleteItemInCollection,
+    moveItemInCollection,
     addBlankExample,
     duplicateExample,
     deleteExample,
@@ -301,6 +331,7 @@ export function Sidebar() {
     clearAllHistory,
     addTab,
     setCollectionSettingsIdx,
+    openRunnerModal,
     openConfirmDialog,
     getActiveVariables,
     showToast,
@@ -478,6 +509,20 @@ export function Sidebar() {
               collections.map((colFile, colIdx) => (
                 <div key={colFile.file_name} className="mb-2.5">
                   <div
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const raw = e.dataTransfer.getData("application/x-postlite-item");
+                      if (!raw) return;
+                      try {
+                        const payload = JSON.parse(raw) as { colIdx: number; itemId: string };
+                        if (payload.colIdx === colIdx) {
+                          void moveItemInCollection(colIdx, payload.itemId, undefined);
+                        }
+                      } catch {
+                        // ignore
+                      }
+                    }}
                     onContextMenu={(e) =>
                       openContextMenu(e, { kind: "collection", colIdx })
                     }
@@ -501,6 +546,13 @@ export function Sidebar() {
                     )}
 
                     <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                      <button
+                        onClick={() => openRunnerModal(colIdx)}
+                        title="Run Collection & Batch Evidence"
+                        className="rounded p-0.5 text-emerald-500 hover:bg-[var(--bg-elevated)]"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                      </button>
                       <button
                         onClick={() => void createRequestInCollection(colIdx)}
                         title="New Request"
@@ -880,6 +932,15 @@ export function Sidebar() {
             <>
               <button
                 onClick={() => {
+                  openRunnerModal(menuState.target.colIdx);
+                  setMenuState(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left font-medium text-emerald-500 hover:bg-[var(--bg-hover)]"
+              >
+                <Play className="h-3.5 w-3.5" /> Run Collection
+              </button>
+              <button
+                onClick={() => {
                   void createRequestInCollection(menuState.target.colIdx);
                   setMenuState(null);
                 }}
@@ -954,6 +1015,20 @@ export function Sidebar() {
 
           {menuState.target.kind === "folder" && (
             <>
+              <button
+                onClick={() => {
+                  if (menuState.target.kind === "folder") {
+                    openRunnerModal(
+                      menuState.target.colIdx,
+                      menuState.target.item.id
+                    );
+                  }
+                  setMenuState(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left font-medium text-emerald-500 hover:bg-[var(--bg-hover)]"
+              >
+                <Play className="h-3.5 w-3.5" /> Run Folder
+              </button>
               <button
                 onClick={() => {
                   if (menuState.target.kind === "folder") {

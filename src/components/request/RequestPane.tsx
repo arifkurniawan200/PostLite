@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   KeyRound,
   Plus,
+  RefreshCw,
   Settings2,
   Sparkles,
   Trash2,
@@ -137,6 +138,8 @@ export function RequestPane() {
     updateAutomationForActive,
     getResolvedVariableMap,
     setCollectionSettingsIdx,
+    authLoginRef,
+    rerunLoginAndRetryActive,
   } = useAppStore();
 
   const [subTab, setSubTab] = useState<ReqSubTab>("params");
@@ -538,13 +541,24 @@ export function RequestPane() {
                       alg: {String(activeJwtDecoded.header.alg || "?")}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowJwtClaims(!showJwtClaims)}
-                    className="text-[11px] text-[var(--accent)] hover:underline"
-                  >
-                    {showJwtClaims ? "Hide Claims" : "Inspect Claims"}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {activeJwtDecoded.isExpired && authLoginRef && (
+                      <button
+                        type="button"
+                        onClick={() => void rerunLoginAndRetryActive()}
+                        className="flex items-center gap-1 rounded bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-slate-950 hover:bg-amber-400"
+                      >
+                        <RefreshCw className="h-3 w-3" /> Re-run Login &amp; Retry
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowJwtClaims(!showJwtClaims)}
+                      className="text-[11px] text-[var(--accent)] hover:underline"
+                    >
+                      {showJwtClaims ? "Hide Claims" : "Inspect Claims"}
+                    </button>
+                  </div>
                 </div>
 
                 {showJwtClaims && (

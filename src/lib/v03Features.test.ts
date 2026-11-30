@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { diffJsonStrings } from "./diff";
+import { generateCodeSnippet } from "./codeGen";
+import { splitBaseUrlAndQueryParams } from "./variables";
+import type { HttpRequestSpec } from "@/types/postlite";
+
+describe("v0.3 utilities (Diff, CodeGen, URL Sync)", () => {
+  it("detects missing, extra, type mismatch, and changed values in JSON diff", () => {
+    const expected = JSON.stringify({
+      status: "SUCCESS",
+      count: 10,
+      oldField: true,
+    });
+    const actual = JSON.stringify({
+      status: "FAILED",
+      count: "10",
+      newField: 123,
+    });
+    const res = diffJsonStrings(expected, actual);
+    expect(res.parseError).toBeNull();
+    expect(res.entries.map((e) => e.kind)).toEqual(
+      expect.arrayContaining([
+        "value_changed",
+        "type_mismatch",
+        "missing_key",
+        "extra_key",
+      ])
+    );
+  });
+
+  it("generates code snippets across languages", () => {
+    const spec: HttpRequestSpec = {
+      id: "1",
+      name: "Test",
+      method: "POST",
+      url: "{{base_url}}/v1/orders",
+      query_params: [],
+      path_params: [],
+      headers: [],
+      body: { mode: "raw", raw: '{"amount":100}', language: "json" },
+      auth: { type: "bearer", token: "tok_123" },
+      settings: {
+        ignore_ssl: false,
+        timeout_ms: 30000,
+        follow_redirects: true,
+      },
+    };
+    const vars = {
+      base_url: {
+        key: "base_url",
+        value: "https://api.example.com",
+        scope: "environment" as const,
+        sourceName: "DEV",
+        isSecret: false,
+      },
+    };
+    expect(generateCodeSnippet("fetch", spec, vars)).toContain(
+      "https://api.example.com/v1/orders"
+    );
+    expect(generateCodeSnippet("go", spec, vars)).toContain("http.NewRequest");
+    expect(generateCodeSnippet("python", spec, vars)).toContain("requests.request");
+    expect(generateCodeSnippet("csharp", spec, vars)).toContain("HttpClient");
+  });
+
+  it("splits query parameters from pasted URLs", () => {
+    const split = splitBaseUrlAndQueryParams(
+      "https://api.example.com/items?page=2&limit=50"
+    );
+    expect(split?.baseUrl).toBe("https://api.example.com/items");
+    expect(split?.params).toHaveLength(2);
+    expect(split?.params[0]).toEqual({ key: "page", value: "2", enabled: true });
+  });
+});

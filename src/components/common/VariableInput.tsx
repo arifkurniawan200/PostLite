@@ -21,7 +21,7 @@ interface TokenPart {
 
 function splitVariables(text: string): TokenPart[] {
   const parts: TokenPart[] = [];
-  const regex = /\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}/g;
+  const regex = /\{\{\s*(\$?[a-zA-Z0-9_.\-]+)\s*\}\}/g;
   let lastIdx = 0;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(text)) !== null) {
@@ -112,7 +112,7 @@ export function VariableInput({
     onChange(nextVal);
     const cursor = e.target.selectionStart ?? nextVal.length;
     const beforeCursor = nextVal.slice(0, cursor);
-    const match = beforeCursor.match(/\{\{([a-zA-Z0-9_.\-]*)$/);
+    const match = beforeCursor.match(/\{\{(\$?[a-zA-Z0-9_.\-]*)$/);
     if (match) {
       setAutocompleteFilter(match[1]);
       setSelectedAutoIdx(0);
@@ -126,7 +126,7 @@ export function VariableInput({
     const cursor = el?.selectionStart ?? value.length;
     const before = value.slice(0, cursor);
     const after = value.slice(cursor);
-    const replacedBefore = before.replace(/\{\{[a-zA-Z0-9_.\-]*$/, `{{${varKey}}}`);
+    const replacedBefore = before.replace(/\{\{\$?[a-zA-Z0-9_.\-]*$/, `{{${varKey}}}`);
     const next = `${replacedBefore}${after}`;
     onChange(next);
     setAutocompleteFilter(null);
@@ -274,7 +274,9 @@ export function VariableInput({
                     </span>
                     {info ? (
                       <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
-                        {info.scope === "environment"
+                        {info.scope === "dynamic"
+                          ? "Dynamic"
+                          : info.scope === "environment"
                           ? `Env: ${info.sourceName}`
                           : info.scope === "collection"
                           ? `Col: ${info.sourceName}`

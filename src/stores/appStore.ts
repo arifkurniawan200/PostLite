@@ -3,6 +3,7 @@ import type {
   AssertionResult,
   AuthConfig,
   EnvironmentSpec,
+  EvidenceScenarioInput,
   ExtractedVariable,
   HistoryEntry,
   HttpRequestSpec,
@@ -28,6 +29,7 @@ import {
   saveEnvironment,
   saveGlobals,
   sendHttpRequest,
+  setWorkspaceRoot,
 } from "@/lib/ipc";
 import {
   createBlankRequest,
@@ -92,6 +94,10 @@ interface AppStore {
   importExportOpen: boolean;
   importExportInitialTab: "import" | "export";
   evidenceStudioOpen: boolean;
+  batchEvidence: { title: string; scenarios: EvidenceScenarioInput[] } | null;
+  runnerModalOpen: boolean;
+  runnerTarget: { colIdx: number; folderId?: string } | null;
+  authLoginRef: { colIdx?: number; spec: HttpRequestSpec } | null;
   commandPaletteOpen: boolean;
   collectionSettingsIdx: number | null;
   confirmDialog: ConfirmDialogState | null;
@@ -104,6 +110,12 @@ interface AppStore {
   setSidebarSearch: (q: string) => void;
   setImportExportOpen: (open: boolean, tab?: "import" | "export") => void;
   setEvidenceStudioOpen: (open: boolean) => void;
+  openBatchEvidence: (title: string, scenarios: EvidenceScenarioInput[]) => void;
+  closeBatchEvidence: () => void;
+  openRunnerModal: (colIdx: number, folderId?: string) => void;
+  closeRunnerModal: () => void;
+  setAuthLoginRef: (ref: { colIdx?: number; spec: HttpRequestSpec } | null) => void;
+  rerunLoginAndRetryActive: () => Promise<void>;
   setCommandPaletteOpen: (open: boolean) => void;
   setCollectionSettingsIdx: (idx: number | null) => void;
   openConfirmDialog: (dialog: ConfirmDialogState) => void;
@@ -111,6 +123,7 @@ interface AppStore {
   showToast: (msg: string) => void;
 
   initWorkspace: () => Promise<void>;
+  switchWorkspace: (path: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
 
   addTab: (spec?: HttpRequestSpec, collectionIndex?: number) => void;
@@ -145,6 +158,7 @@ interface AppStore {
   renameItemInCollection: (colIdx: number, itemId: string, newName: string) => Promise<void>;
   duplicateItemInCollection: (colIdx: number, itemId: string) => Promise<void>;
   deleteItemInCollection: (colIdx: number, itemId: string) => Promise<void>;
+  moveItemInCollection: (colIdx: number, draggedId: string, targetFolderId?: string) => Promise<void>;
 
   // Saved Example CRUD
   addBlankExample: (colIdx: number, requestItemId: string, name?: string) => Promise<void>;
@@ -307,6 +321,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
   importExportOpen: false,
   importExportInitialTab: "import",
   evidenceStudioOpen: false,
+  batchEvidence: null,
+  runnerModalOpen: false,
+  runnerTarget: null,
+  authLoginRef: null,
   commandPaletteOpen: false,
   collectionSettingsIdx: null,
   confirmDialog: null,
@@ -331,7 +349,64 @@ export const useAppStore = create<AppStore>((set, get) => ({
       importExportInitialTab: tab ?? s.importExportInitialTab,
     })),
 
-  setEvidenceStudioOpen: (evidenceStudioOpen) => set({ evidenceStudioOpen }),
+  setEvidenceStudioOpen: (evidenceStudioOpen) =>
+    set((s) => ({
+      evidenceStudioOpen,
+      batchEvidence: evidenceStudioOpen ? s.batchEvidence : null,
+    })),
+  openBatchEvidence: (title, scenarios) =>
+    set({ batchEvidence: { title, scenarios }, evidenceStudioOpen: true }),
+  closeBatchEvidence: () => set({ batchEvidence: null, evidenceStudioOpen: false }),
+  openRunnerModal: (colIdx, folderId) =>
+    set({ runnerTarget: { colIdx, folderId }, runnerModalOpen: true }),
+  closeRunnerModal: () => set({ runnerModalOpen: false }),
+  setAuthLoginRef: (authLoginRef) => set({ authLoginRef }),
+
+  rerunLoginAndRetryActive: async () => {
+    const { authLoginRef, collections, automationMap, getActiveVariables } = get();
+    if (!authLoginRef) {
+      get().showToast("No Login request saved yet. Run your Login request first.");
+      return;
+    }
+    try {
+      const col =
+        authLoginRef.colIdx !== undefined
+          ? collections[authLoginRef.colIdx]?.collection
+          : null;
+      const effectiveAuth = resolveEffectiveAuth(
+        authLoginRef.spec.auth,
+        col,
+        authLoginRef.spec.id
+      );
+      const auto = automationMap[authLoginRef.spec.id] ?? {
+        extractors: [],
+        assertions: [],
+      };
+      const vars = getActiveVariables(authLoginRef.colIdx);
+      const res = await sendHttpRequest({
+        spec: { ...authLoginRef.spec, auth: effectiveAuth.auth },
+        variables: vars,
+        extractors: auto.extractors,
+        assertions: auto.assertions,
+      });
+      for (const ext of res.extracted) {
+        await get().setVariableInActiveEnv(ext.variable, ext.value, true);
+      }
+      if (res.extracted.length === 0) {
+        // Fallback: auto-detect JWT in JSON body if extractor wasn't saved
+        const { detectJwtsInJsonBody } = await import("@/lib/jwt");
+        const jwts = detectJwtsInJsonBody(res.response.body);
+        if (jwts.length > 0) {
+          await get().setVariableInActiveEnv("jwt_token", jwts[0].token, true);
+        }
+      }
+      get().showToast("Token refreshed — retrying request...");
+      await get().sendActiveRequest();
+    } catch (err) {
+      get().showToast(`Login refresh failed: ${String(err)}`);
+    }
+  },
+
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setCollectionSettingsIdx: (collectionSettingsIdx) => set({ collectionSettingsIdx }),
   openConfirmDialog: (confirmDialog) => set({ confirmDialog }),
@@ -368,6 +443,27 @@ export const useAppStore = create<AppStore>((set, get) => ({
     } catch (err) {
       console.error("Failed to load workspace:", err);
     }
+  },
+
+  switchWorkspace: async (path) => {
+    const snap = await setWorkspaceRoot(path);
+    const normalizedCollections = snap.collections.map((c) => ({
+      ...c,
+      collection: {
+        ...c.collection,
+        item: ensureItemIds(c.collection.item),
+      },
+    }));
+    set({
+      workspaceRoot: snap.workspace_root,
+      collections: normalizedCollections,
+      environments: snap.environments,
+      globals: snap.globals ?? { id: "globals", name: "Globals", values: [] },
+      activeEnvironmentId: snap.environments[0]?.environment.id ?? null,
+      fieldDescriptions: snap.field_descriptions,
+      automationMap: snap.automation_map,
+    });
+    get().showToast(`Switched workspace to ${snap.workspace_root}`);
   },
 
   refreshHistory: async () => {
@@ -524,6 +620,21 @@ export const useAppStore = create<AppStore>((set, get) => ({
         get().showToast(
           `Extracted ${result.extracted.map((e) => `{{${e.variable}}}`).join(", ")}`
         );
+        if (
+          result.extracted.some(
+            (e) =>
+              e.variable.toLowerCase().includes("jwt") ||
+              e.variable.toLowerCase().includes("token")
+          )
+        ) {
+          set({ authLoginRef: { colIdx: tab.collectionIndex, spec: structuredClone(tab.spec) } });
+        }
+      } else if (
+        result.response.status_code >= 200 &&
+        result.response.status_code < 300 &&
+        /login|signin|auth\/token/i.test(tab.spec.url)
+      ) {
+        set({ authLoginRef: { colIdx: tab.collectionIndex, spec: structuredClone(tab.spec) } });
       }
 
       set((s) => ({
@@ -916,6 +1027,45 @@ export const useAppStore = create<AppStore>((set, get) => ({
       ),
     }));
     get().showToast("Deleted item from collection");
+  },
+
+  moveItemInCollection: async (colIdx, draggedId, targetFolderId) => {
+    if (draggedId === targetFolderId) return;
+    const colFile = get().collections[colIdx];
+    if (!colFile) return;
+
+    let extractedItem: PostmanItem | null = null;
+    const extractFromTree = (items: PostmanItem[]): PostmanItem[] => {
+      const out: PostmanItem[] = [];
+      for (const item of items) {
+        if (item.id === draggedId) {
+          extractedItem = item;
+          continue;
+        }
+        if (item.item) {
+          out.push({ ...item, item: extractFromTree(item.item) });
+        } else {
+          out.push(item);
+        }
+      }
+      return out;
+    };
+
+    const remaining = extractFromTree(colFile.collection.item);
+    if (!extractedItem) return;
+
+    const nextItems = targetFolderId
+      ? insertChildIntoFolder(remaining, targetFolderId, extractedItem).items
+      : [...remaining, extractedItem];
+
+    const updatedCol: PostmanCollection = { ...colFile.collection, item: nextItems };
+    await saveCollection(colFile.file_name, updatedCol);
+    set((s) => ({
+      collections: s.collections.map((c, i) =>
+        i === colIdx ? { ...c, collection: updatedCol } : c
+      ),
+    }));
+    get().showToast("Moved item");
   },
 
   addBlankExample: async (colIdx, requestItemId, name = "200 OK Example") => {

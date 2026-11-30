@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Copy,
+  FileSpreadsheet,
   FileText,
   Image as ImageIcon,
   ListTree,
@@ -15,6 +16,7 @@ import {
   exportEvidenceDocx,
   exportEvidenceMarkdown,
   exportEvidenceRichHtml,
+  exportEvidenceXlsx,
   isTauriRuntime,
 } from "@/lib/ipc";
 import { renderEvidencePngBlob } from "@/lib/pngCard";
@@ -113,6 +115,7 @@ export function EvidenceStudioModal() {
   const {
     evidenceStudioOpen,
     setEvidenceStudioOpen,
+    batchEvidence,
     tabs,
     activeTabId,
     environments,
@@ -143,6 +146,9 @@ export function EvidenceStudioModal() {
   const [building, setBuilding] = useState(false);
 
   const scenarioInputs = useMemo<EvidenceScenarioInput[]>(() => {
+    if (batchEvidence && batchEvidence.scenarios.length > 0) {
+      return batchEvidence.scenarios;
+    }
     const list: EvidenceScenarioInput[] = [];
     if (includeLive && activeTab.response) {
       list.push({
@@ -167,6 +173,7 @@ export function EvidenceStudioModal() {
     }
     return list;
   }, [
+    batchEvidence,
     includeLive,
     activeTab.response,
     activeTab.spec,
@@ -177,6 +184,8 @@ export function EvidenceStudioModal() {
     selectedExampleIds,
   ]);
 
+  const docTitle = batchEvidence?.title || activeTab.spec.name || activeTab.title;
+
   useEffect(() => {
     if (!evidenceStudioOpen || scenarioInputs.length === 0) {
       setDoc(null);
@@ -184,7 +193,7 @@ export function EvidenceStudioModal() {
     }
     let cancelled = false;
     setBuilding(true);
-    buildEvidence(activeTab.spec.name || activeTab.title, scenarioInputs, {
+    buildEvidence(docTitle, scenarioInputs, {
       metadata: {
         test_case_id: testCaseId || null,
         tester_name: testerName || null,
@@ -305,6 +314,21 @@ export function EvidenceStudioModal() {
     showToast("Exported Word (.docx) Evidence successfully");
   };
 
+  const handleExportXlsx = async () => {
+    if (!doc) return;
+    if (!isTauriRuntime()) {
+      showToast("XLSX export requires desktop runtime");
+      return;
+    }
+    const outputPath = await save({
+      defaultPath: `${(doc.title || "evidence").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.xlsx`,
+      filters: [{ name: "Excel Workbook", extensions: ["xlsx"] }],
+    });
+    if (!outputPath) return;
+    await exportEvidenceXlsx(doc, outputPath);
+    showToast("Exported Excel (.xlsx) Evidence successfully");
+  };
+
   const handlePngAction = async (mode: "copy" | "save") => {
     if (!doc || doc.scenarios.length === 0) return;
     const blob = await renderEvidencePngBlob(doc.scenarios[0], {
@@ -336,11 +360,11 @@ export function EvidenceStudioModal() {
             <ShieldCheck className="h-4 w-4 text-[var(--accent)]" />
             <h2 className="text-sm font-semibold">Evidence Studio</h2>
             <span className="rounded bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
-              Auto-Data Dictionary + Masking
+              {batchEvidence ? "Batch Multi-Endpoint" : "Auto-Data Dictionary + Masking"}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={handleCopyRichTable}
               disabled={!doc}
@@ -368,6 +392,13 @@ export function EvidenceStudioModal() {
               className="flex items-center gap-1 rounded bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
               <FileText className="h-3.5 w-3.5" /> Export .docx
+            </button>
+            <button
+              onClick={handleExportXlsx}
+              disabled={!doc}
+              className="flex items-center gap-1 rounded bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" /> Export .xlsx
             </button>
             <button
               onClick={() => handlePngAction("copy")}
@@ -399,35 +430,43 @@ export function EvidenceStudioModal() {
           <aside className="w-72 shrink-0 space-y-4 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
             <div className="space-y-1.5">
               <div className="font-semibold text-[var(--text-primary)]">Sources</div>
-              {activeTab.response && (
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={includeLive}
-                    onChange={(e) => setIncludeLive(e.target.checked)}
-                  />
-                  <span>Current Response ({activeTab.response.status_code})</span>
-                </label>
+              {batchEvidence ? (
+                <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-base)] p-2 text-[11px] text-[var(--text-secondary)]">
+                  Batch Run: <strong>{batchEvidence.scenarios.length}</strong> endpoint(s) included
+                </div>
+              ) : (
+                <>
+                  {activeTab.response && (
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={includeLive}
+                        onChange={(e) => setIncludeLive(e.target.checked)}
+                      />
+                      <span>Current Response ({activeTab.response.status_code})</span>
+                    </label>
+                  )}
+                  {activeTab.examples.map((ex) => (
+                    <label key={ex.id} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedExampleIds.includes(ex.id)}
+                        onChange={(e) => {
+                          if (e.target.checked)
+                            setSelectedExampleIds([...selectedExampleIds, ex.id]);
+                          else
+                            setSelectedExampleIds(
+                              selectedExampleIds.filter((id) => id !== ex.id)
+                            );
+                        }}
+                      />
+                      <span className="truncate">
+                        Example: {ex.name} ({ex.response.status_code})
+                      </span>
+                    </label>
+                  ))}
+                </>
               )}
-              {activeTab.examples.map((ex) => (
-                <label key={ex.id} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={selectedExampleIds.includes(ex.id)}
-                    onChange={(e) => {
-                      if (e.target.checked)
-                        setSelectedExampleIds([...selectedExampleIds, ex.id]);
-                      else
-                        setSelectedExampleIds(
-                          selectedExampleIds.filter((id) => id !== ex.id)
-                        );
-                    }}
-                  />
-                  <span className="truncate">
-                    Example: {ex.name} ({ex.response.status_code})
-                  </span>
-                </label>
-              ))}
             </div>
 
             <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">

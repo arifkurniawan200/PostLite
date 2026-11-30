@@ -4,8 +4,10 @@ import {
   Columns2,
   Download,
   FileCheck2,
+  FolderOpen,
   Moon,
   PanelLeft,
+  Play,
   Plus,
   Rows2,
   Save,
@@ -15,6 +17,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "@/stores/appStore";
 import type { HttpMethod } from "@/types/postlite";
 import { Sidebar } from "@/components/sidebar/Sidebar";
@@ -25,6 +28,7 @@ import { EvidenceStudioModal } from "@/components/evidence/EvidenceStudioModal";
 import { CommandPalette } from "@/components/modals/CommandPalette";
 import { ConfirmDialog } from "@/components/modals/ConfirmDialog";
 import { CollectionSettingsModal } from "@/components/modals/CollectionSettingsModal";
+import { RunnerModal } from "@/components/modals/RunnerModal";
 import { VariableInput } from "@/components/common/VariableInput";
 import {
   getSavedSplashStyle,
@@ -34,7 +38,8 @@ import {
 } from "@/components/common/SplashScreen";
 import postliteLogo from "@/assets/postlite_logo.png";
 import qubaLabsLogo from "@/assets/qubalabs_logo.png";
-import { parseCurlCommand } from "@/lib/ipc";
+import { isTauriRuntime, parseCurlCommand } from "@/lib/ipc";
+import { splitBaseUrlAndQueryParams } from "@/lib/variables";
 
 const METHODS: HttpMethod[] = [
   "GET",
@@ -66,6 +71,9 @@ export function App() {
     activeEnvironmentId,
     setActiveEnvironmentId,
     collections,
+    workspaceRoot,
+    switchWorkspace,
+    openRunnerModal,
     tabs,
     activeTabId,
     addTab,
@@ -290,6 +298,18 @@ export function App() {
             <Download className="h-3.5 w-3.5" />
             Export
           </button>
+          {collections.length > 0 && (
+            <button
+              onClick={() =>
+                openRunnerModal(activeTab.collectionIndex ?? 0)
+              }
+              className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-emerald-500 hover:bg-[var(--bg-hover)]"
+              title="Run Collection & Generate Batch Evidence"
+            >
+              <Play className="h-3.5 w-3.5" />
+              Runner
+            </button>
+          )}
           <button
             onClick={() =>
               setSplitDirection((d) => (d === "rows" ? "cols" : "rows"))
@@ -470,12 +490,52 @@ export function App() {
                 <VariableInput
                   value={activeTab.spec.url}
                   onChange={(url) => updateActiveSpec({ url })}
-                  onPaste={handleUrlPaste}
+                  onPaste={async (e) => {
+                    const text = e.clipboardData.getData("text").trim();
+                    if (text.toLowerCase().startsWith("curl ")) {
+                      await handleUrlPaste(e);
+                      return;
+                    }
+                    const split = splitBaseUrlAndQueryParams(text);
+                    if (split) {
+                      e.preventDefault();
+                      updateActiveSpec({
+                        url: split.baseUrl,
+                        query_params: [
+                          ...activeTab.spec.query_params.filter((q) => q.key.trim() !== ""),
+                          ...split.params,
+                        ],
+                      });
+                      showToast(`Synced ${split.params.length} query param(s) to Params tab`);
+                    }
+                  }}
                   collectionIndex={activeTab.collectionIndex}
                   placeholder="Enter URL or paste cURL command (supports {{variables}})"
                   className="h-8 flex-1"
                   inputClassName="px-3"
                 />
+                {activeTab.spec.url.includes("?") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const split = splitBaseUrlAndQueryParams(activeTab.spec.url);
+                      if (split) {
+                        updateActiveSpec({
+                          url: split.baseUrl,
+                          query_params: [
+                            ...activeTab.spec.query_params.filter((q) => q.key.trim() !== ""),
+                            ...split.params,
+                          ],
+                        });
+                        showToast(`Moved ${split.params.length} query param(s) to Params tab`);
+                      }
+                    }}
+                    className="mr-1.5 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+                    title="Move ?query=params into Params tab"
+                  >
+                    Sync ?
+                  </button>
+                )}
               </div>
 
               <button
@@ -544,16 +604,34 @@ export function App() {
 
       {/* Bottom Status Bar */}
       <footer className="flex h-6 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-[11px] text-[var(--text-secondary)]">
-        <div className="flex items-center gap-3">
-          <span>
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="shrink-0">
             Env:{" "}
             <strong className="text-[var(--text-primary)]">
               {activeEnv?.environment.name ?? "No Environment"}
             </strong>
           </span>
-          <span>Storage: Hybrid (Postman v2.1 + SQLite WAL)</span>
+          <button
+            onClick={async () => {
+              if (!isTauriRuntime()) {
+                showToast("Workspace folder switching requires desktop runtime");
+                return;
+              }
+              const selected = await openDialog({ directory: true, multiple: false });
+              if (typeof selected === "string" && selected) {
+                await switchWorkspace(selected);
+              }
+            }}
+            className="flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            title={`Switch Workspace Folder (${workspaceRoot})`}
+          >
+            <FolderOpen className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+            <span className="truncate max-w-[260px]">
+              Workspace: {workspaceRoot || "Default"}
+            </span>
+          </button>
         </div>
-        <div className="flex items-center gap-2 tabular-nums text-[var(--text-muted)]">
+        <div className="flex shrink-0 items-center gap-2 tabular-nums text-[var(--text-muted)]">
           <span>Offline-First • Native Rust Engine</span>
           <span>•</span>
           <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
@@ -573,6 +651,7 @@ export function App() {
       <EvidenceStudioModal />
       <CommandPalette />
       <CollectionSettingsModal />
+      <RunnerModal />
       <ConfirmDialog />
     </div>
   );

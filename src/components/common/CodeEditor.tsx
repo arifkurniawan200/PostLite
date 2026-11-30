@@ -38,7 +38,7 @@ function buildVarDecorations(
   if (!resolvedKeys) return Decoration.none;
   const builder = new RangeSetBuilder<Decoration>();
   const text = view.state.doc.toString();
-  const re = /\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}/g;
+  const re = /\{\{\s*(\$?[a-zA-Z0-9_.\-]+)\s*\}\}/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(text)) !== null) {
     const from = match.index;
