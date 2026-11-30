@@ -32,6 +32,7 @@ function EditableDictionaryTable({
   scope,
   rows,
   viewMode,
+  newFields,
   onDescriptionChange,
 }: {
   title: string;
@@ -39,6 +40,7 @@ function EditableDictionaryTable({
   scope: "query" | "path" | "request" | "response";
   rows: DataDictionaryRow[];
   viewMode: "flat" | "tree";
+  newFields?: Set<string>;
   onDescriptionChange: (key: string, val: string) => void;
 }) {
   if (rows.length === 0) return null;
@@ -66,20 +68,31 @@ function EditableDictionaryTable({
           <tbody>
             {rows.map((r) => {
               const descKey = `${requestId}::${scope}::${r.field_path}`;
+              const isNew = Boolean(newFields?.has(r.field_path));
               return (
-                <tr key={r.field_path} className="hover:bg-[var(--bg-hover)]">
+                <tr
+                  key={r.field_path}
+                  className={`hover:bg-[var(--bg-hover)] ${isNew ? "bg-emerald-500/5" : ""}`}
+                >
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1 tabular-nums text-[11px] text-[var(--text-muted)]">
                     {r.index}
                   </td>
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1 font-mono-code text-[11px] text-[var(--accent)]">
-                    {viewMode === "tree" ? (
-                      <span style={{ paddingLeft: `${r.depth * 14}px` }}>
-                        {r.depth > 0 ? "└─ " : ""}
-                        {r.key}
-                      </span>
-                    ) : (
-                      r.field_path
-                    )}
+                    <span className="inline-flex items-center gap-1.5">
+                      {viewMode === "tree" ? (
+                        <span style={{ paddingLeft: `${r.depth * 14}px` }}>
+                          {r.depth > 0 ? "└─ " : ""}
+                          {r.key}
+                        </span>
+                      ) : (
+                        r.field_path
+                      )}
+                      {isNew && (
+                        <span className="rounded bg-emerald-500/20 px-1 py-0.2 font-sans text-[9px] font-semibold text-emerald-400">
+                          NEW
+                        </span>
+                      )}
+                    </span>
                   </td>
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1 font-mono-code text-[11px] text-violet-400">
                     {r.data_type}
@@ -95,7 +108,7 @@ function EditableDictionaryTable({
                   </td>
                   <td className="border-b border-[var(--border-subtle)] px-1.5 py-1">
                     <input
-                      defaultValue={r.description}
+                      defaultValue={r.description || (isNew ? "[NEW]" : "")}
                       onBlur={(e) => onDescriptionChange(descKey, e.target.value)}
                       placeholder="Add description..."
                       className="w-full rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs outline-none focus:border-[var(--accent)] focus:bg-[var(--bg-base)]"
@@ -120,6 +133,7 @@ export function EvidenceStudioModal() {
     activeTabId,
     environments,
     activeEnvironmentId,
+    markedNewFields,
     getActiveVariables,
     updateFieldDescription,
     theme,
@@ -627,6 +641,7 @@ export function EvidenceStudioModal() {
                   scope="response"
                   rows={sc.response_body_rows}
                   viewMode={viewMode}
+                  newFields={new Set(markedNewFields[activeTab.spec.id] ?? [])}
                   onDescriptionChange={updateFieldDescription}
                 />
 

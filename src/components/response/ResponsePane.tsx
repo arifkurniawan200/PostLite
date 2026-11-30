@@ -1,15 +1,20 @@
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowDown,
   Bookmark,
   CheckCircle2,
   Code2,
   Copy,
   FileCheck2,
   KeyRound,
+  Pin,
+  PinOff,
   Play,
   RefreshCw,
   Search,
   Sparkles,
+  Tag,
   XCircle,
 } from "lucide-react";
 import { useAppStore } from "@/stores/appStore";
@@ -17,7 +22,11 @@ import { CodeEditor } from "@/components/common/CodeEditor";
 import { CodeSnippetModal } from "@/components/modals/CodeSnippetModal";
 import { generateCurlCommand } from "@/lib/ipc";
 import { detectJwtsInJsonBody } from "@/lib/jwt";
-import { diffJsonStrings } from "@/lib/diff";
+import {
+  diffJsonStrings,
+  extractJsonPathHighlights,
+  findJsonLineNumbersForPaths,
+} from "@/lib/diff";
 
 type RespSubTab =
   | "pretty"
@@ -128,8 +137,17 @@ export function ResponsePane() {
     activeTabId,
     theme,
     authLoginRef,
+    responseHistory,
+    pinnedBaselines,
+    markedNewFields,
     getActiveVariables,
     saveCurrentResponseAsExample,
+    updateSavedExampleWithCurrentResponse,
+    pinCurrentResponseAsBaseline,
+    clearPinnedBaseline,
+    toggleMarkedNewField,
+    markFieldsAsNew,
+    clearMarkedNewFields,
     setEvidenceStudioOpen,
     replayExampleToRequest,
     setVariableInActiveEnv,
@@ -144,10 +162,21 @@ export function ResponsePane() {
   const [dismissedJwtBanner, setDismissedJwtBanner] = useState(false);
   const [snippetOpen, setSnippetOpen] = useState(false);
   const [responseFilter, setResponseFilter] = useState("");
-  const [diffExampleId, setDiffExampleId] = useState<string>("");
+  const [diffSourceKey, setDiffSourceKey] = useState<string>("");
+  const [onlyNewSchemaFilter, setOnlyNewSchemaFilter] = useState(false);
+  const [savingEnvRow, setSavingEnvRow] = useState<{
+    path: string;
+    varName: string;
+    value: string;
+  } | null>(null);
+  const [scrollToLine, setScrollToLine] = useState<{ line: number; seq: number } | null>(
+    null
+  );
+  const [jumpIdx, setJumpIdx] = useState(0);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const resp = activeTab.response;
+  const reqId = activeTab.spec.id;
 
   const isDark =
     theme === "dark" ||
@@ -179,18 +208,128 @@ export function ResponsePane() {
   );
   const primaryJwt = detectedJwts[0] ?? null;
 
-  const selectedExample = useMemo(() => {
-    if (activeTab.examples.length === 0) return null;
-    return (
-      activeTab.examples.find((e) => e.id === diffExampleId) ??
-      activeTab.examples[0]
-    );
-  }, [activeTab.examples, diffExampleId]);
+  const reqHistory = useMemo(
+    () => responseHistory[reqId] ?? [],
+    [responseHistory, reqId]
+  );
+  const pinnedBaseline = pinnedBaselines[reqId] ?? null;
+
+  const previousRun = useMemo(() => {
+    if (reqHistory.length === 0) return null;
+    if (resp && reqHistory[0]?.body === resp.body) {
+      return reqHistory[1] ?? null;
+    }
+    return reqHistory[0] ?? null;
+  }, [reqHistory, resp]);
+
+  const activeBaseline = useMemo(() => {
+    if (pinnedBaseline) {
+      return { label: "Pinned Baseline", body: pinnedBaseline.body };
+    }
+    if (previousRun) {
+      return { label: "Previous Run", body: previousRun.body };
+    }
+    if (activeTab.examples[0]) {
+      return {
+        label: `Example: ${activeTab.examples[0].name}`,
+        body: activeTab.examples[0].response.body,
+      };
+    }
+    return null;
+  }, [pinnedBaseline, previousRun, activeTab.examples]);
+
+  const baselineDiff = useMemo(() => {
+    if (!resp || !activeBaseline) return null;
+    return diffJsonStrings(activeBaseline.body, resp.body);
+  }, [resp, activeBaseline]);
+
+  const { newPaths: autoNewPaths, typeChangedPaths } = useMemo(() => {
+    if (!baselineDiff || baselineDiff.parseError) {
+      return { newPaths: new Set<string>(), typeChangedPaths: new Set<string>() };
+    }
+    return extractJsonPathHighlights(baselineDiff.entries);
+  }, [baselineDiff]);
+
+  const manualMarkedSet = useMemo(
+    () => new Set(markedNewFields[reqId] ?? []),
+    [markedNewFields, reqId]
+  );
+
+  const allNewPaths = useMemo(
+    () => new Set([...autoNewPaths, ...manualMarkedSet]),
+    [autoNewPaths, manualMarkedSet]
+  );
+
+  const highlightedLines = useMemo(
+    () => findJsonLineNumbersForPaths(displayedPrettyBody, allNewPaths),
+    [displayedPrettyBody, allNewPaths]
+  );
+  const changedLines = useMemo(
+    () => findJsonLineNumbersForPaths(displayedPrettyBody, typeChangedPaths),
+    [displayedPrettyBody, typeChangedPaths]
+  );
+
+  const sortedHighlightedLines = useMemo(
+    () => Array.from(highlightedLines).sort((a, b) => a - b),
+    [highlightedLines]
+  );
+
+  // Diff tab source selection (Examples, Pinned Baseline, or Previous Runs)
+  const resolvedDiffSource = useMemo(() => {
+    if (diffSourceKey.startsWith("ex:")) {
+      const id = diffSourceKey.slice(3);
+      const ex = activeTab.examples.find((e) => e.id === id);
+      if (ex) return { kind: "example" as const, id: ex.id, label: ex.name, body: ex.response.body };
+    }
+    if (diffSourceKey === "baseline:pinned" && pinnedBaseline) {
+      return { kind: "baseline" as const, id: "pinned", label: "Pinned Baseline", body: pinnedBaseline.body };
+    }
+    if (diffSourceKey.startsWith("hist:")) {
+      const id = diffSourceKey.slice(5);
+      const snap = reqHistory.find((h) => h.id === id);
+      if (snap) {
+        return {
+          kind: "history" as const,
+          id: snap.id,
+          label: `Run ${new Date(snap.timestamp).toLocaleTimeString()}`,
+          body: snap.body,
+        };
+      }
+    }
+    if (activeTab.examples[0]) {
+      const ex = activeTab.examples[0];
+      return { kind: "example" as const, id: ex.id, label: ex.name, body: ex.response.body };
+    }
+    if (pinnedBaseline) {
+      return { kind: "baseline" as const, id: "pinned", label: "Pinned Baseline", body: pinnedBaseline.body };
+    }
+    if (previousRun) {
+      return {
+        kind: "history" as const,
+        id: previousRun.id,
+        label: `Run ${new Date(previousRun.timestamp).toLocaleTimeString()}`,
+        body: previousRun.body,
+      };
+    }
+    return null;
+  }, [diffSourceKey, activeTab.examples, pinnedBaseline, reqHistory, previousRun]);
 
   const diffResult = useMemo(() => {
-    if (!resp || !selectedExample) return null;
-    return diffJsonStrings(selectedExample.response.body, resp.body);
-  }, [resp, selectedExample]);
+    if (!resp || !resolvedDiffSource) return null;
+    return diffJsonStrings(resolvedDiffSource.body, resp.body);
+  }, [resp, resolvedDiffSource]);
+
+  const contractDriftCount = useMemo(() => {
+    if (!resp || activeTab.examples.length === 0) return 0;
+    const res = diffJsonStrings(activeTab.examples[0].response.body, resp.body);
+    if (res.parseError) return 0;
+    return res.entries.filter(
+      (e) =>
+        e.kind === "missing_key" ||
+        e.kind === "extra_key" ||
+        e.kind === "type_mismatch"
+    ).length;
+  }, [resp, activeTab.examples]);
 
   const handleCopyCurl = async () => {
     const cmd = await generateCurlCommand(
@@ -199,6 +338,21 @@ export function ResponsePane() {
     );
     await navigator.clipboard.writeText(cmd);
     showToast("Copied cURL command to clipboard");
+  };
+
+  const handleJumpToNextNew = () => {
+    if (sortedHighlightedLines.length === 0) return;
+    const nextIdx = jumpIdx % sortedHighlightedLines.length;
+    const targetLine = sortedHighlightedLines[nextIdx];
+    setScrollToLine({ line: targetLine, seq: Date.now() });
+    setJumpIdx(nextIdx + 1);
+  };
+
+  const handleCopyNewKeys = async () => {
+    const list = Array.from(allNewPaths);
+    if (list.length === 0) return;
+    await navigator.clipboard.writeText(list.join("\n"));
+    showToast(`Copied ${list.length} new field path(s)`);
   };
 
   return (
@@ -213,19 +367,32 @@ export function ResponsePane() {
               ["cookies", `Cookies (${resp?.cookies.length ?? 0})`],
               ["assertions", `Assertions (${activeTab.assertions.length})`],
               ["schema", "Schema Table"],
-              ["diff", `Diff (${activeTab.examples.length})`],
+              ["diff", `Diff (${activeTab.examples.length + reqHistory.length})`],
             ] as Array<[RespSubTab, string]>
           ).map(([key, label]) => (
             <button
               key={key}
               onClick={() => setSubTab(key)}
-              className={`pb-1 ${
+              className={`flex items-center gap-1.5 pb-1 ${
                 subTab === key
                   ? "border-b-2 border-[var(--accent)] text-[var(--text-primary)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              {label}
+              <span>{label}</span>
+              {(key === "pretty" || key === "schema") && allNewPaths.size > 0 && (
+                <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[10px] font-semibold text-emerald-400">
+                  +{allNewPaths.size}
+                </span>
+              )}
+              {key === "diff" && contractDriftCount > 0 && (
+                <span
+                  className="rounded bg-amber-500/20 px-1 py-0.2 text-[10px] font-semibold text-amber-400"
+                  title="Contract drift detected vs Saved Example"
+                >
+                  {contractDriftCount}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -414,23 +581,106 @@ export function ResponsePane() {
           <>
             {subTab === "pretty" && (
               <div className="flex h-full flex-col gap-1.5">
-                <div className="flex items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs">
-                  <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                  <input
-                    value={responseFilter}
-                    onChange={(e) => setResponseFilter(e.target.value)}
-                    placeholder="Filter text or JSONPath (e.g. $.data.items[*].id)"
-                    className="w-full bg-transparent font-mono-code text-[11px] outline-none placeholder:text-[var(--text-muted)]"
-                  />
-                  {responseFilter && (
+                <div className="flex items-center gap-1.5">
+                  <div className="flex flex-1 items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs">
+                    <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                    <input
+                      value={responseFilter}
+                      onChange={(e) => setResponseFilter(e.target.value)}
+                      placeholder="Filter text or JSONPath (e.g. $.data.items[*].id)"
+                      className="w-full bg-transparent font-mono-code text-[11px] outline-none placeholder:text-[var(--text-muted)]"
+                    />
+                    {responseFilter && (
+                      <button
+                        onClick={() => setResponseFilter("")}
+                        className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  {pinnedBaseline ? (
                     <button
-                      onClick={() => setResponseFilter("")}
-                      className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      onClick={() => {
+                        clearPinnedBaseline(reqId);
+                        showToast("Cleared pinned baseline");
+                      }}
+                      className="flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-400 hover:bg-emerald-500/20"
+                      title="Unpin baseline (currently comparing against Pinned Baseline)"
                     >
-                      Clear
+                      <PinOff className="h-3 w-3" /> Unpin Baseline
+                    </button>
+                  ) : (
+                    <button
+                      onClick={pinCurrentResponseAsBaseline}
+                      className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      title="Pin current response as baseline for detecting new fields"
+                    >
+                      <Pin className="h-3 w-3" /> Pin Baseline
                     </button>
                   )}
                 </div>
+
+                {(allNewPaths.size > 0 || typeChangedPaths.size > 0) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {allNewPaths.size > 0 && (
+                        <span className="font-semibold text-emerald-400">
+                          +{allNewPaths.size} New Field{allNewPaths.size > 1 ? "s" : ""}
+                        </span>
+                      )}
+                      {typeChangedPaths.size > 0 && (
+                        <span className="font-semibold text-amber-400">
+                          {typeChangedPaths.size} Type Changed
+                        </span>
+                      )}
+                      {activeBaseline && (
+                        <span className="text-[var(--text-muted)]">
+                          vs {activeBaseline.label}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {sortedHighlightedLines.length > 0 && (
+                        <button
+                          onClick={handleJumpToNextNew}
+                          className="flex items-center gap-1 rounded border border-emerald-500/40 bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-emerald-300 hover:bg-[var(--bg-hover)]"
+                        >
+                          <ArrowDown className="h-3 w-3" /> Jump to New
+                        </button>
+                      )}
+                      {allNewPaths.size > 0 && (
+                        <button
+                          onClick={() => void handleCopyNewKeys()}
+                          className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] hover:bg-[var(--bg-hover)]"
+                        >
+                          <Copy className="h-3 w-3" /> Copy New Keys
+                        </button>
+                      )}
+                      {autoNewPaths.size > 0 && (
+                        <button
+                          onClick={() => {
+                            markFieldsAsNew(reqId, Array.from(autoNewPaths));
+                            showToast("Marked detected fields as [NEW] for Evidence");
+                          }}
+                          className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] hover:bg-[var(--bg-hover)]"
+                          title="Persist detected fields as [NEW] for Evidence Data Dictionary"
+                        >
+                          <Tag className="h-3 w-3" /> Mark All
+                        </button>
+                      )}
+                      {manualMarkedSet.size > 0 && (
+                        <button
+                          onClick={() => clearMarkedNewFields(reqId)}
+                          className="rounded px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          Clear Marks
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="min-h-0 flex-1">
                   <CodeEditor
                     value={displayedPrettyBody}
@@ -439,6 +689,9 @@ export function ResponsePane() {
                       displayedPrettyBody.trimStart().startsWith("<") ? "xml" : "json"
                     }
                     dark={isDark}
+                    highlightedLines={highlightedLines}
+                    changedLines={changedLines}
+                    scrollToLine={scrollToLine}
                   />
                 </div>
               </div>
@@ -505,69 +758,256 @@ export function ResponsePane() {
               </div>
             )}
             {subTab === "schema" && (
-              <div className="h-full overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="sticky top-0 bg-[var(--bg-elevated)] text-[11px] text-[var(--text-secondary)]">
-                    <tr>
-                      <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
-                        Field Path
-                      </th>
-                      <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
-                        Type
-                      </th>
-                      <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
-                        Sample Value
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="font-mono-code text-[11px]">
-                    {schemaRows.map((r) => (
-                      <tr key={r.path} className="hover:bg-[var(--bg-hover)]">
-                        <td className="border-b border-[var(--border-subtle)] px-2.5 py-1 text-[var(--accent)]">
-                          {r.path}
-                        </td>
-                        <td className="border-b border-[var(--border-subtle)] px-2.5 py-1 text-violet-400">
-                          {r.type}
-                        </td>
-                        <td className="border-b border-[var(--border-subtle)] px-2.5 py-1 text-[var(--text-secondary)]">
-                          {r.sample}
-                        </td>
+              <div className="flex h-full flex-col gap-1.5 overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setOnlyNewSchemaFilter((v) => !v)}
+                      className={`flex items-center gap-1 rounded border px-2 py-0.5 font-medium ${
+                        onlyNewSchemaFilter
+                          ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-400"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      <Tag className="h-3 w-3" />
+                      Only New Fields ({allNewPaths.size})
+                    </button>
+                    {allNewPaths.size > 0 && (
+                      <button
+                        onClick={() => void handleCopyNewKeys()}
+                        className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                      >
+                        <Copy className="h-3 w-3" /> Copy New Keys
+                      </button>
+                    )}
+                  </div>
+                  {activeBaseline && (
+                    <span className="text-[var(--text-muted)]">
+                      Baseline: {activeBaseline.label}
+                    </span>
+                  )}
+                </div>
+
+                {savingEnvRow && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const keyName = savingEnvRow.varName.trim();
+                      if (!keyName) return;
+                      await setVariableInActiveEnv(keyName, savingEnvRow.value);
+                      showToast(`Saved {{${keyName}}} to active environment`);
+                      setSavingEnvRow(null);
+                    }}
+                    className="flex flex-wrap items-center gap-2 rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="text-[11px] text-cyan-300">
+                      Save <code className="font-mono-code">{savingEnvRow.path}</code> as Env var:
+                    </span>
+                    <input
+                      autoFocus
+                      value={savingEnvRow.varName}
+                      onChange={(e) =>
+                        setSavingEnvRow((prev) =>
+                          prev ? { ...prev, varName: e.target.value } : null
+                        )
+                      }
+                      placeholder="variable_name"
+                      className="h-6 w-40 rounded border border-[var(--border-strong)] bg-[var(--bg-base)] px-2 font-mono-code text-[11px] outline-none"
+                    />
+                    <span className="max-w-[180px] truncate font-mono-code text-[11px] text-[var(--text-muted)]">
+                      = {savingEnvRow.value}
+                    </span>
+                    <button
+                      type="submit"
+                      className="rounded bg-[var(--accent)] px-2.5 py-0.5 text-[11px] font-medium text-white"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSavingEnvRow(null)}
+                      className="rounded px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+
+                <div className="min-h-0 flex-1 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="sticky top-0 bg-[var(--bg-elevated)] text-[11px] text-[var(--text-secondary)]">
+                      <tr>
+                        <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
+                          Field Path
+                        </th>
+                        <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
+                          Type
+                        </th>
+                        <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
+                          Sample Value
+                        </th>
+                        <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5 text-right">
+                          Actions
+                        </th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="font-mono-code text-[11px]">
+                      {schemaRows
+                        .filter((r) => !onlyNewSchemaFilter || allNewPaths.has(r.path))
+                        .map((r) => {
+                          const isAutoNew = autoNewPaths.has(r.path);
+                          const isManualNew = manualMarkedSet.has(r.path);
+                          const isTypeChanged = typeChangedPaths.has(r.path);
+                          const cleanSample =
+                            r.sample.startsWith('"') && r.sample.endsWith('"')
+                              ? r.sample.slice(1, -1)
+                              : r.sample;
+                          const defaultVarName = r.path
+                            .split(".")
+                            .pop()
+                            ?.replace(/\[\]/g, "")
+                            .replace(/[^a-zA-Z0-9_]/g, "_") || "resp_var";
+
+                          return (
+                            <tr
+                              key={r.path}
+                              className={`hover:bg-[var(--bg-hover)] ${
+                                isAutoNew || isManualNew
+                                  ? "bg-emerald-500/5"
+                                  : isTypeChanged
+                                  ? "bg-amber-500/5"
+                                  : ""
+                              }`}
+                            >
+                              <td className="border-b border-[var(--border-subtle)] px-2.5 py-1 text-[var(--accent)]">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span>{r.path}</span>
+                                  {isAutoNew && (
+                                    <span className="rounded bg-emerald-500/20 px-1 py-0.2 font-sans text-[9px] font-semibold text-emerald-400">
+                                      NEW
+                                    </span>
+                                  )}
+                                  {isManualNew && (
+                                    <span className="rounded bg-cyan-500/20 px-1 py-0.2 font-sans text-[9px] font-semibold text-cyan-400">
+                                      MARKED
+                                    </span>
+                                  )}
+                                  {isTypeChanged && (
+                                    <span className="rounded bg-amber-500/20 px-1 py-0.2 font-sans text-[9px] font-semibold text-amber-400">
+                                      CHANGED
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="border-b border-[var(--border-subtle)] px-2.5 py-1 text-violet-400">
+                                {r.type}
+                              </td>
+                              <td className="max-w-[260px] truncate border-b border-[var(--border-subtle)] px-2.5 py-1 text-[var(--text-secondary)]">
+                                {r.sample}
+                              </td>
+                              <td className="border-b border-[var(--border-subtle)] px-2.5 py-1 text-right font-sans">
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    onClick={() => toggleMarkedNewField(reqId, r.path)}
+                                    className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                                      isManualNew
+                                        ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-300"
+                                        : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                                    }`}
+                                    title="Mark/Unmark field as [NEW] for Evidence"
+                                  >
+                                    {isManualNew ? "Unmark" : "Mark New"}
+                                  </button>
+                                  {r.type !== "object" && r.type !== "array" && (
+                                    <button
+                                      onClick={() =>
+                                        setSavingEnvRow({
+                                          path: r.path,
+                                          varName: defaultVarName,
+                                          value: cleanSample,
+                                        })
+                                      }
+                                      className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)] hover:border-cyan-500/40 hover:bg-cyan-500/10 hover:text-cyan-300"
+                                      title="Save value to active Environment variable"
+                                    >
+                                      To Env
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
             {subTab === "diff" && (
               <div className="flex h-full flex-col gap-2 overflow-hidden text-xs">
-                {activeTab.examples.length === 0 ? (
+                {!resolvedDiffSource ? (
                   <div className="flex h-full items-center justify-center text-[var(--text-muted)]">
-                    Save an Example first to compare Expected vs Actual responses.
+                    Send this request twice, pin a Baseline, or save an Example to compare responses.
                   </div>
                 ) : (
                   <>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[var(--text-secondary)]">
-                        Compare Actual against Saved Example:
-                      </span>
-                      <select
-                        value={selectedExample?.id ?? ""}
-                        onChange={(e) => setDiffExampleId(e.target.value)}
-                        className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2"
-                      >
-                        {activeTab.examples.map((ex) => (
-                          <option key={ex.id} value={ex.id}>
-                            {ex.name} ({ex.response.status_code})
-                          </option>
-                        ))}
-                      </select>
-                      {diffResult && !diffResult.parseError && (
-                        <span className="text-[11px] text-[var(--text-muted)]">
-                          {diffResult.entries.length === 0
-                            ? "Exact JSON match!"
-                            : `${diffResult.entries.length} difference(s)`}
-                        </span>
-                      )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[var(--text-secondary)]">Compare against:</span>
+                        <select
+                          value={`${resolvedDiffSource.kind === "example" ? "ex:" : resolvedDiffSource.kind === "baseline" ? "baseline:" : "hist:"}${resolvedDiffSource.id}`}
+                          onChange={(e) => setDiffSourceKey(e.target.value)}
+                          className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                        >
+                          {activeTab.examples.length > 0 && (
+                            <optgroup label="Saved Examples">
+                              {activeTab.examples.map((ex) => (
+                                <option key={ex.id} value={`ex:${ex.id}`}>
+                                  {ex.name} ({ex.response.status_code})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {pinnedBaseline && (
+                            <optgroup label="Pinned Baseline">
+                              <option value="baseline:pinned">
+                                Pinned Baseline ({pinnedBaseline.status_code})
+                              </option>
+                            </optgroup>
+                          )}
+                          {reqHistory.length > 0 && (
+                            <optgroup label="Response History (Recent Runs)">
+                              {reqHistory.map((h, i) => (
+                                <option key={h.id} value={`hist:${h.id}`}>
+                                  Run #{reqHistory.length - i} — {new Date(h.timestamp).toLocaleTimeString()} ({h.status_code}, {h.total_ms}ms)
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                        {diffResult && !diffResult.parseError && (
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            {diffResult.entries.length === 0
+                              ? "Exact JSON match!"
+                              : `${diffResult.entries.length} difference(s)`}
+                          </span>
+                        )}
+                      </div>
+
+                      {resolvedDiffSource.kind === "example" &&
+                        diffResult &&
+                        !diffResult.parseError &&
+                        diffResult.entries.length > 0 && (
+                          <button
+                            onClick={() =>
+                              void updateSavedExampleWithCurrentResponse(resolvedDiffSource.id)
+                            }
+                            className="flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/25"
+                            title="Contract drift detected — overwrite this Saved Example with the current live response"
+                          >
+                            <AlertTriangle className="h-3 w-3" /> Update Example with Current
+                          </button>
+                        )}
                     </div>
                     <div className="min-h-0 flex-1 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
                       {diffResult?.parseError ? (
@@ -576,7 +1016,7 @@ export function ResponsePane() {
                         </div>
                       ) : diffResult && diffResult.entries.length === 0 ? (
                         <div className="p-4 text-center text-emerald-400">
-                          No structural or value differences between Expected Example and Actual Response.
+                          No structural or value differences between {resolvedDiffSource.label} and Actual Response.
                         </div>
                       ) : (
                         <table className="w-full border-collapse text-left text-xs">
@@ -589,7 +1029,7 @@ export function ResponsePane() {
                                 Change
                               </th>
                               <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
-                                Expected (Example)
+                                Expected ({resolvedDiffSource.label})
                               </th>
                               <th className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
                                 Actual (Live)

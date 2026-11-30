@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { diffJsonStrings } from "./diff";
+import {
+  diffJsonStrings,
+  extractJsonPathHighlights,
+  findJsonLineNumbersForPaths,
+} from "./diff";
 import { generateCodeSnippet } from "./codeGen";
 import { splitBaseUrlAndQueryParams } from "./variables";
 import { stripJsonc } from "./jsonc";
@@ -81,5 +85,31 @@ describe("v0.3 utilities (Diff, CodeGen, URL Sync)", () => {
     const parsed = JSON.parse(stripJsonc(jsonc));
     expect(parsed.url).toBe("https://api.example.com/v1//cb");
     expect(parsed.pin).toBe("123456");
+  });
+
+  it("extracts new/type-changed paths and maps them to pretty JSON line numbers", () => {
+    const baseline = JSON.stringify({
+      user: { id: 1, name: "A" },
+      items: [{ code: "X" }],
+    });
+    const actualObj = {
+      user: { id: "1", name: "A", role: "admin" },
+      items: [{ code: "X", discount: 15 }],
+    };
+    const actualPretty = JSON.stringify(actualObj, null, 2);
+    const diff = diffJsonStrings(baseline, actualPretty);
+    const { newPaths, typeChangedPaths } = extractJsonPathHighlights(diff.entries);
+
+    expect(newPaths.has("user.role")).toBe(true);
+    expect(newPaths.has("items[].discount")).toBe(true);
+    expect(typeChangedPaths.has("user.id")).toBe(true);
+
+    const newLines = findJsonLineNumbersForPaths(actualPretty, newPaths);
+    const changedLines = findJsonLineNumbersForPaths(actualPretty, typeChangedPaths);
+    const lines = actualPretty.split("\n");
+
+    expect(lines[Array.from(newLines)[0] - 1]).toContain('"role"');
+    expect(lines[Array.from(newLines)[1] - 1]).toContain('"discount"');
+    expect(lines[Array.from(changedLines)[0] - 1]).toContain('"id"');
   });
 });

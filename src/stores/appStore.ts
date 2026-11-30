@@ -73,6 +73,15 @@ export interface PayloadVariant {
   language: string;
 }
 
+export interface ResponseSnapshot {
+  id: string;
+  timestamp: string;
+  status_code: number;
+  status_text: string;
+  total_ms: number;
+  body: string;
+}
+
 export interface ConfirmDialogState {
   title: string;
   message: string;
@@ -88,6 +97,9 @@ interface AppStore {
   sidebarSearch: string;
   collapsedNodes: Record<string, boolean>;
   payloadVariants: Record<string, PayloadVariant[]>;
+  responseHistory: Record<string, ResponseSnapshot[]>;
+  pinnedBaselines: Record<string, ResponseSnapshot>;
+  markedNewFields: Record<string, string[]>;
   workspaceRoot: string;
   collections: LoadedCollectionFile[];
   environments: LoadedEnvironmentFile[];
@@ -120,6 +132,11 @@ interface AppStore {
   toggleNodeCollapsed: (nodeKey: string) => void;
   savePayloadVariant: (requestId: string, name: string, raw: string, language: string) => void;
   deletePayloadVariant: (requestId: string, variantId: string) => void;
+  pinCurrentResponseAsBaseline: () => void;
+  clearPinnedBaseline: (requestId: string) => void;
+  toggleMarkedNewField: (requestId: string, path: string) => void;
+  markFieldsAsNew: (requestId: string, paths: string[]) => void;
+  clearMarkedNewFields: (requestId: string) => void;
   setImportExportOpen: (open: boolean, tab?: "import" | "export") => void;
   setEvidenceStudioOpen: (open: boolean) => void;
   openBatchEvidence: (title: string, scenarios: EvidenceScenarioInput[]) => void;
@@ -146,6 +163,7 @@ interface AppStore {
   sendActiveRequest: () => Promise<void>;
   saveActiveRequestToCollection: (targetCollectionIdx?: number) => Promise<void>;
   saveCurrentResponseAsExample: (exampleName: string) => Promise<void>;
+  updateSavedExampleWithCurrentResponse: (exampleId: string) => Promise<void>;
 
   openRequestItem: (colIdx: number, item: PostmanItem) => void;
   openSavedExampleTab: (colIdx: number, parentItem: PostmanItem, ex: SavedExample) => void;
@@ -335,6 +353,30 @@ export const useAppStore = create<AppStore>((set, get) => ({
       return {};
     }
   })(),
+  responseHistory: (() => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem("postlite_response_history") : null;
+      return raw ? (JSON.parse(raw) as Record<string, ResponseSnapshot[]>) : {};
+    } catch {
+      return {};
+    }
+  })(),
+  pinnedBaselines: (() => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem("postlite_pinned_baselines") : null;
+      return raw ? (JSON.parse(raw) as Record<string, ResponseSnapshot>) : {};
+    } catch {
+      return {};
+    }
+  })(),
+  markedNewFields: (() => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem("postlite_marked_new_fields") : null;
+      return raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+    } catch {
+      return {};
+    }
+  })(),
   workspaceRoot: "",
   collections: [],
   environments: [],
@@ -419,6 +461,85 @@ export const useAppStore = create<AppStore>((set, get) => ({
         // ignore
       }
       return { payloadVariants: next };
+    }),
+  pinCurrentResponseAsBaseline: () =>
+    set((s) => {
+      const tab = s.tabs.find((t) => t.id === s.activeTabId);
+      if (!tab || !tab.response) return {};
+      const snap: ResponseSnapshot = {
+        id: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        status_code: tab.response.status_code,
+        status_text: tab.response.status_text,
+        total_ms: tab.response.timing.total_ms,
+        body: tab.response.body,
+      };
+      const next = { ...s.pinnedBaselines, [tab.spec.id]: snap };
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("postlite_pinned_baselines", JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return { pinnedBaselines: next, toastMessage: "Pinned current response as Baseline" };
+    }),
+  clearPinnedBaseline: (requestId) =>
+    set((s) => {
+      const next = { ...s.pinnedBaselines };
+      delete next[requestId];
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("postlite_pinned_baselines", JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return { pinnedBaselines: next };
+    }),
+  toggleMarkedNewField: (requestId, path) =>
+    set((s) => {
+      const current = s.markedNewFields[requestId] ?? [];
+      const exists = current.includes(path);
+      const nextList = exists
+        ? current.filter((p) => p !== path)
+        : [...current, path];
+      const next = { ...s.markedNewFields, [requestId]: nextList };
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("postlite_marked_new_fields", JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return { markedNewFields: next };
+    }),
+  markFieldsAsNew: (requestId, paths) =>
+    set((s) => {
+      const current = new Set(s.markedNewFields[requestId] ?? []);
+      for (const p of paths) current.add(p);
+      const next = { ...s.markedNewFields, [requestId]: Array.from(current) };
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("postlite_marked_new_fields", JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return { markedNewFields: next };
+    }),
+  clearMarkedNewFields: (requestId) =>
+    set((s) => {
+      const next = { ...s.markedNewFields };
+      delete next[requestId];
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("postlite_marked_new_fields", JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return { markedNewFields: next };
     }),
 
   setImportExportOpen: (open, tab) =>
@@ -715,19 +836,42 @@ export const useAppStore = create<AppStore>((set, get) => ({
         set({ authLoginRef: { colIdx: tab.collectionIndex, spec: structuredClone(tab.spec) } });
       }
 
-      set((s) => ({
-        tabs: s.tabs.map((t) =>
-          t.id === activeTabId
-            ? {
-                ...t,
-                isSending: false,
-                response: result.response,
-                assertions: result.assertions,
-                extracted: result.extracted,
-              }
-            : t
-        ),
-      }));
+      set((s) => {
+        const snap: ResponseSnapshot = {
+          id: crypto.randomUUID(),
+          timestamp: new Date().toISOString(),
+          status_code: result.response.status_code,
+          status_text: result.response.status_text,
+          total_ms: result.response.timing.total_ms,
+          body: result.response.body.length <= 250_000 ? result.response.body : result.response.body.slice(0, 250_000),
+        };
+        const prevList = s.responseHistory[tab.spec.id] ?? [];
+        const nextHist = {
+          ...s.responseHistory,
+          [tab.spec.id]: [snap, ...prevList].slice(0, 8),
+        };
+        try {
+          if (typeof localStorage !== "undefined") {
+            localStorage.setItem("postlite_response_history", JSON.stringify(nextHist));
+          }
+        } catch {
+          // ignore quota errors
+        }
+        return {
+          responseHistory: nextHist,
+          tabs: s.tabs.map((t) =>
+            t.id === activeTabId
+              ? {
+                  ...t,
+                  isSending: false,
+                  response: result.response,
+                  assertions: result.assertions,
+                  extracted: result.extracted,
+                }
+              : t
+          ),
+        };
+      });
 
       await get().refreshHistory();
     } catch (err) {
@@ -826,6 +970,37 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     await get().saveActiveRequestToCollection(tab.collectionIndex);
     get().showToast(`Saved Example "${newExample.name}"`);
+  },
+
+  updateSavedExampleWithCurrentResponse: async (exampleId) => {
+    const { tabs, activeTabId } = get();
+    const tab = tabs.find((t) => t.id === activeTabId);
+    if (!tab || !tab.response) return;
+
+    const target = tab.examples.find((e) => e.id === exampleId);
+    if (!target) return;
+
+    set((s) => ({
+      tabs: s.tabs.map((t) =>
+        t.id === activeTabId
+          ? {
+              ...t,
+              examples: t.examples.map((ex) =>
+                ex.id === exampleId
+                  ? {
+                      ...ex,
+                      original_request: structuredClone(tab.spec),
+                      response: structuredClone(tab.response!),
+                    }
+                  : ex
+              ),
+            }
+          : t
+      ),
+    }));
+
+    await get().saveActiveRequestToCollection(tab.collectionIndex);
+    get().showToast(`Updated Example "${target.name}" with current response`);
   },
 
   openRequestItem: (colIdx, item) => {

@@ -22,6 +22,9 @@ interface CodeEditorProps {
   dark?: boolean;
   className?: string;
   resolvedKeys?: Set<string>;
+  highlightedLines?: Set<number>;
+  changedLines?: Set<number>;
+  scrollToLine?: { line: number; seq: number } | null;
 }
 
 const resolvedVarMark = Decoration.mark({
@@ -32,6 +35,12 @@ const unresolvedVarMark = Decoration.mark({
 });
 const commentMark = Decoration.mark({
   class: "cm-postlite-comment",
+});
+const newLineDeco = Decoration.line({
+  class: "cm-postlite-line-new",
+});
+const changedLineDeco = Decoration.line({
+  class: "cm-postlite-line-changed",
 });
 
 function toggleLineComments(view: EditorView): boolean {
@@ -78,10 +87,31 @@ function toggleLineComments(view: EditorView): boolean {
 
 function buildDecorations(
   view: EditorView,
-  resolvedKeys: Set<string> | undefined
+  resolvedKeys: Set<string> | undefined,
+  highlightedLines?: Set<number>,
+  changedLines?: Set<number>
 ): DecorationSet {
-  const entries: Array<{ from: number; to: number; deco: Decoration }> = [];
-  const text = view.state.doc.toString();
+  const entries: Array<{ from: number; to: number; deco: Decoration; isLine?: boolean }> = [];
+  const doc = view.state.doc;
+  const text = doc.toString();
+
+  // 0. Highlight new / changed lines
+  if (highlightedLines && highlightedLines.size > 0) {
+    for (const lineNum of highlightedLines) {
+      if (lineNum >= 1 && lineNum <= doc.lines) {
+        const line = doc.line(lineNum);
+        entries.push({ from: line.from, to: line.from, deco: newLineDeco, isLine: true });
+      }
+    }
+  }
+  if (changedLines && changedLines.size > 0) {
+    for (const lineNum of changedLines) {
+      if (lineNum >= 1 && lineNum <= doc.lines && !highlightedLines?.has(lineNum)) {
+        const line = doc.line(lineNum);
+        entries.push({ from: line.from, to: line.from, deco: changedLineDeco, isLine: true });
+      }
+    }
+  }
 
   // 1. Highlight // line comments & /* ... */ block comments outside strings
   let i = 0;
@@ -141,7 +171,12 @@ function buildDecorations(
   const builder = new RangeSetBuilder<Decoration>();
   let lastEnd = 0;
   for (const e of entries) {
-    if (e.from >= lastEnd && e.to > e.from) {
+    if (e.isLine) {
+      if (e.from >= lastEnd) {
+        builder.add(e.from, e.from, e.deco);
+        lastEnd = e.from;
+      }
+    } else if (e.from >= lastEnd && e.to > e.from) {
       builder.add(e.from, e.to, e.deco);
       lastEnd = e.to;
     }
@@ -157,6 +192,9 @@ export function CodeEditor({
   dark = true,
   className = "",
   resolvedKeys,
+  highlightedLines,
+  changedLines,
+  scrollToLine,
 }: CodeEditorProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -165,6 +203,10 @@ export function CodeEditor({
 
   const resolvedKeysRef = useRef<Set<string> | undefined>(resolvedKeys);
   resolvedKeysRef.current = resolvedKeys;
+  const highlightedLinesRef = useRef<Set<number> | undefined>(highlightedLines);
+  highlightedLinesRef.current = highlightedLines;
+  const changedLinesRef = useRef<Set<number> | undefined>(changedLines);
+  changedLinesRef.current = changedLines;
 
   const varCompartment = useMemo(() => new Compartment(), []);
 
@@ -173,13 +215,20 @@ export function CodeEditor({
       class {
         decorations: DecorationSet;
         constructor(view: EditorView) {
-          this.decorations = buildDecorations(view, resolvedKeysRef.current);
+          this.decorations = buildDecorations(
+            view,
+            resolvedKeysRef.current,
+            highlightedLinesRef.current,
+            changedLinesRef.current
+          );
         }
         update(update: ViewUpdate) {
           if (update.docChanged) {
             this.decorations = buildDecorations(
               update.view,
-              resolvedKeysRef.current
+              resolvedKeysRef.current,
+              highlightedLinesRef.current,
+              changedLinesRef.current
             );
           }
         }
@@ -230,6 +279,14 @@ export function CodeEditor({
           color: "#6b7280",
           fontStyle: "italic",
         },
+        ".cm-postlite-line-new": {
+          backgroundColor: "rgba(16, 185, 129, 0.14)",
+          borderLeft: "3px solid #10b981",
+        },
+        ".cm-postlite-line-changed": {
+          backgroundColor: "rgba(245, 158, 11, 0.14)",
+          borderLeft: "3px solid #f59e0b",
+        },
       }),
     ];
 
@@ -272,7 +329,7 @@ export function CodeEditor({
       effects: varCompartment.reconfigure(makeVarPlugin()),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolvedKeys]);
+  }, [resolvedKeys, highlightedLines, changedLines]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -284,6 +341,18 @@ export function CodeEditor({
       });
     }
   }, [value]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !scrollToLine) return;
+    const { line } = scrollToLine;
+    if (line >= 1 && line <= view.state.doc.lines) {
+      const lineInfo = view.state.doc.line(line);
+      view.dispatch({
+        effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
+      });
+    }
+  }, [scrollToLine]);
 
   return (
     <div
