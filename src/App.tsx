@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   Download,
   FileCheck2,
@@ -7,6 +7,7 @@ import {
   Plus,
   Save,
   Send,
+  Sparkles,
   Sun,
   Upload,
   X,
@@ -19,6 +20,14 @@ import { ResponsePane } from "@/components/response/ResponsePane";
 import { ImportExportModal } from "@/components/modals/ImportExportModal";
 import { EvidenceStudioModal } from "@/components/evidence/EvidenceStudioModal";
 import { CommandPalette } from "@/components/modals/CommandPalette";
+import {
+  getSavedSplashStyle,
+  saveSplashStyle,
+  SplashScreen,
+  type SplashStyle,
+} from "@/components/common/SplashScreen";
+import postliteLogo from "@/assets/postlite_logo.png";
+import qubaLabsLogo from "@/assets/qubalabs_logo.png";
 import { parseCurlCommand } from "@/lib/ipc";
 
 const METHODS: HttpMethod[] = [
@@ -65,6 +74,13 @@ export function App() {
     toastMessage,
     showToast,
   } = useAppStore();
+
+  const [splashStyle, setSplashStyle] = useState<SplashStyle>(() =>
+    getSavedSplashStyle()
+  );
+  const [showSplash, setShowSplash] = useState<boolean>(
+    () => getSavedSplashStyle() !== "off"
+  );
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const activeEnv = environments.find(
@@ -140,6 +156,9 @@ export function App() {
 
   return (
     <div className="flex h-screen w-screen flex-col bg-[var(--bg-base)] text-[var(--text-primary)]">
+      {showSplash && (
+        <SplashScreen style={splashStyle} onDone={() => setShowSplash(false)} />
+      )}
       {/* Top Toolbar */}
       <header className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5">
         <div className="flex items-center gap-2">
@@ -150,6 +169,11 @@ export function App() {
           >
             <PanelLeft className="h-4 w-4" />
           </button>
+          <img
+            src={postliteLogo}
+            alt="PostLite"
+            className="h-5 w-5 rounded"
+          />
           <span className="font-semibold tracking-tight">PostLite</span>
           <button
             onClick={() => setCommandPaletteOpen(true)}
@@ -160,6 +184,36 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <div
+            className="hidden items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] md:flex"
+            title="Splash Screen Style"
+          >
+            <Sparkles className="h-3 w-3 text-cyan-400" />
+            <select
+              value={splashStyle}
+              onChange={(e) => {
+                const next = e.target.value as SplashStyle;
+                setSplashStyle(next);
+                saveSplashStyle(next);
+                if (next !== "off") setShowSplash(true);
+              }}
+              className="bg-transparent text-[11px] outline-none"
+            >
+              <option value="cyber" className="bg-[var(--bg-surface)]">
+                Splash: QubaLabs Cyber
+              </option>
+              <option value="fluent" className="bg-[var(--bg-surface)]">
+                Splash: Fluent Glass
+              </option>
+              <option value="minimal" className="bg-[var(--bg-surface)]">
+                Splash: Minimal Fast
+              </option>
+              <option value="off" className="bg-[var(--bg-surface)]">
+                Splash: Off
+              </option>
+            </select>
+          </div>
+
           <select
             value={activeEnvironmentId ?? ""}
             onChange={(e) => setActiveEnvironmentId(e.target.value || null)}
@@ -355,8 +409,13 @@ export function App() {
           </span>
           <span>Storage: Hybrid (Postman v2.1 + SQLite WAL)</span>
         </div>
-        <div className="tabular-nums text-[var(--text-muted)]">
-          Offline-First • Native Rust Engine
+        <div className="flex items-center gap-2 tabular-nums text-[var(--text-muted)]">
+          <span>Offline-First • Native Rust Engine</span>
+          <span>•</span>
+          <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+            <img src={qubaLabsLogo} alt="QubaLabs" className="h-3.5 w-3.5 rounded-sm" />
+            Published by <strong className="text-[var(--text-primary)]">QubaLabs</strong>
+          </span>
         </div>
       </footer>
 
