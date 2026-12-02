@@ -7,6 +7,7 @@ import {
 import { generateCodeSnippet } from "./codeGen";
 import { splitBaseUrlAndQueryParams } from "./variables";
 import { stripJsonc } from "./jsonc";
+import { generateTypesFromJson } from "./typeGen";
 import type { HttpRequestSpec } from "@/types/postlite";
 
 describe("v0.3 utilities (Diff, CodeGen, URL Sync)", () => {
@@ -111,5 +112,29 @@ describe("v0.3 utilities (Diff, CodeGen, URL Sync)", () => {
     expect(lines[Array.from(newLines)[0] - 1]).toContain('"role"');
     expect(lines[Array.from(newLines)[1] - 1]).toContain('"discount"');
     expect(lines[Array.from(changedLines)[0] - 1]).toContain('"id"');
+  });
+
+  it("generates TS, Zod, Go, and Pydantic types with [NEW] comments", () => {
+    const sample = JSON.stringify({
+      id: 1,
+      profile: { role: "admin", active: true },
+    });
+    const newPaths = new Set(["profile.role"]);
+
+    const tsOut = generateTypesFromJson(sample, "typescript", "UserResp", newPaths);
+    expect(tsOut).toContain("export interface UserResp");
+    expect(tsOut).toContain("role: string; // [NEW]");
+
+    const zodOut = generateTypesFromJson(sample, "zod", "UserResp", newPaths);
+    expect(zodOut).toContain("z.object");
+    expect(zodOut).toContain("role: z.string(), // [NEW]");
+
+    const goOut = generateTypesFromJson(sample, "go", "UserResp", newPaths);
+    expect(goOut).toContain("type UserResp struct");
+    expect(goOut).toContain('Role string `json:"role"` // [NEW]');
+
+    const pyOut = generateTypesFromJson(sample, "pydantic", "UserResp", newPaths);
+    expect(pyOut).toContain("class UserResp(BaseModel):");
+    expect(pyOut).toContain("role: str # [NEW]");
   });
 });

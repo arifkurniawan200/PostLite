@@ -225,3 +225,49 @@ export async function exportEvidenceXlsx(
 ): Promise<void> {
   return invoke("export_evidence_xlsx_cmd", { doc, outputPath });
 }
+
+export interface MockRoute {
+  name: string;
+  method: string;
+  path: string;
+  status_code: number;
+  status_text: string;
+  content_type: string;
+  body: string;
+}
+
+export interface MockServerStatus {
+  running: boolean;
+  port: number;
+  base_url: string;
+  route_count: number;
+}
+
+export async function startMockServer(
+  port: number,
+  routes: MockRoute[]
+): Promise<MockServerStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      running: true,
+      port: port || 4010,
+      base_url: `http://127.0.0.1:${port || 4010}`,
+      route_count: routes.length,
+    };
+  }
+  return invoke("start_mock_server_cmd", { port, routes });
+}
+
+export async function stopMockServer(): Promise<MockServerStatus> {
+  if (!isTauriRuntime()) {
+    return { running: false, port: 0, base_url: "", route_count: 0 };
+  }
+  return invoke("stop_mock_server_cmd");
+}
+
+export async function getMockServerStatus(): Promise<MockServerStatus> {
+  if (!isTauriRuntime()) {
+    return { running: false, port: 0, base_url: "", route_count: 0 };
+  }
+  return invoke("get_mock_server_status_cmd");
+}

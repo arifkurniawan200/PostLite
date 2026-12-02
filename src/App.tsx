@@ -12,6 +12,7 @@ import {
   Rows2,
   Save,
   Send,
+  Server,
   Sparkles,
   Sun,
   Upload,
@@ -29,6 +30,7 @@ import { CommandPalette } from "@/components/modals/CommandPalette";
 import { ConfirmDialog } from "@/components/modals/ConfirmDialog";
 import { CollectionSettingsModal } from "@/components/modals/CollectionSettingsModal";
 import { RunnerModal } from "@/components/modals/RunnerModal";
+import { MockServerModal } from "@/components/modals/MockServerModal";
 import { VariableInput } from "@/components/common/VariableInput";
 import {
   getSavedSplashStyle,
@@ -101,6 +103,7 @@ export function App() {
   const [splitRatio, setSplitRatio] = useState(48); // % for request pane
   const [splitDirection, setSplitDirection] = useState<"rows" | "cols">("rows");
   const [examplesDropdownOpen, setExamplesDropdownOpen] = useState(false);
+  const [mockOpen, setMockOpen] = useState(false);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
@@ -299,16 +302,26 @@ export function App() {
             Export
           </button>
           {collections.length > 0 && (
-            <button
-              onClick={() =>
-                openRunnerModal(activeTab.collectionIndex ?? 0)
-              }
-              className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-emerald-500 hover:bg-[var(--bg-hover)]"
-              title="Run Collection & Generate Batch Evidence"
-            >
-              <Play className="h-3.5 w-3.5" />
-              Runner
-            </button>
+            <>
+              <button
+                onClick={() => setMockOpen(true)}
+                className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-cyan-400 hover:bg-[var(--bg-hover)]"
+                title="Local Mock Server from Saved Examples"
+              >
+                <Server className="h-3.5 w-3.5" />
+                Mock
+              </button>
+              <button
+                onClick={() =>
+                  openRunnerModal(activeTab.collectionIndex ?? 0)
+                }
+                className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-emerald-500 hover:bg-[var(--bg-hover)]"
+                title="Run Collection & Generate Batch Evidence"
+              >
+                <Play className="h-3.5 w-3.5" />
+                Runner
+              </button>
+            </>
           )}
           <button
             onClick={() =>
@@ -652,6 +665,7 @@ export function App() {
       <CommandPalette />
       <CollectionSettingsModal />
       <RunnerModal />
+      <MockServerModal open={mockOpen} onClose={() => setMockOpen(false)} />
       <ConfirmDialog />
     </div>
   );

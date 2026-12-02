@@ -145,6 +145,8 @@ export function RequestPane() {
     payloadVariants,
     savePayloadVariant,
     deletePayloadVariant,
+    prerequisiteMap,
+    setPrerequisiteForRequest,
     showToast,
   } = useAppStore();
 
@@ -152,10 +154,28 @@ export function RequestPane() {
   const [showJwtClaims, setShowJwtClaims] = useState(false);
   const [addingVariant, setAddingVariant] = useState(false);
   const [variantName, setVariantName] = useState("");
+  const [graphqlMode, setGraphqlMode] = useState(false);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const spec = activeTab.spec;
   const auto = automationMap[spec.id] ?? { extractors: [], assertions: [] };
+
+  const allCollectionRequests = useMemo(() => {
+    const out: Array<{ id: string; label: string }> = [];
+    const walk = (items: typeof collections[number]["collection"]["item"], prefix: string) => {
+      for (const it of items) {
+        if (it.item) {
+          walk(it.item, `${prefix}${it.name} / `);
+        } else if (it.id && it.id !== spec.id) {
+          out.push({ id: it.id, label: `${prefix}${it.name}` });
+        }
+      }
+    };
+    for (const c of collections) {
+      walk(c.collection.item, `${c.collection.info.name} / `);
+    }
+    return out;
+  }, [collections, spec.id]);
 
   const resolvedVarMap = useMemo(
     () => getResolvedVariableMap(activeTab.collectionIndex),
@@ -718,36 +738,117 @@ export function RequestPane() {
                   )}
 
                   {spec.body.language === "json" && (
-                    <span className="ml-auto text-[10px] text-[var(--text-muted)]">
-                      JSONC supported (// comments auto-stripped on Send, Ctrl+/ to toggle)
-                    </span>
+                    <div className="ml-auto flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setGraphqlMode((v) => !v)}
+                        className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
+                          graphqlMode
+                            ? "border-fuchsia-500/50 bg-fuchsia-500/15 text-fuchsia-300"
+                            : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        }`}
+                        title="Toggle GraphQL Query + Variables editor"
+                      >
+                        GraphQL Mode
+                      </button>
+                      <span className="text-[10px] text-[var(--text-muted)]">
+                        JSONC supported (Ctrl+/ to toggle)
+                      </span>
+                    </div>
                   )}
                 </div>
 
-                <div className="min-h-0 flex-1">
-                  <CodeEditor
-                    value={spec.body.raw}
-                    language={
-                      spec.body.language === "xml"
-                        ? "xml"
-                        : spec.body.language === "json"
-                        ? "json"
-                        : "text"
+                {graphqlMode && spec.body.language === "json" ? (
+                  (() => {
+                    let gqlQuery = "";
+                    let gqlVars = "{}";
+                    try {
+                      const parsed = JSON.parse(stripJsonc(spec.body.raw || "{}"));
+                      if (typeof parsed.query === "string") gqlQuery = parsed.query;
+                      if (parsed.variables !== undefined) {
+                        gqlVars = JSON.stringify(parsed.variables, null, 2);
+                      }
+                    } catch {
+                      gqlQuery = spec.body.raw;
                     }
-                    dark={isDark}
-                    resolvedKeys={resolvedKeySet}
-                    onChange={(raw) =>
+                    const updateGql = (nextQuery: string, nextVarsStr: string) => {
+                      let varsObj: unknown = {};
+                      try {
+                        varsObj = JSON.parse(stripJsonc(nextVarsStr || "{}"));
+                      } catch {
+                        varsObj = nextVarsStr;
+                      }
                       updateActiveSpec({
                         body: {
                           mode: "raw",
-                          raw,
-                          language:
-                            spec.body.mode === "raw" ? spec.body.language : "json",
+                          language: "json",
+                          raw: JSON.stringify(
+                            { query: nextQuery, variables: varsObj },
+                            null,
+                            2
+                          ),
                         },
-                      })
-                    }
-                  />
-                </div>
+                      });
+                    };
+                    return (
+                      <div className="grid min-h-0 flex-1 grid-cols-[1.4fr_1fr] gap-2">
+                        <div className="flex min-h-0 flex-col gap-1">
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                            GraphQL Query
+                          </span>
+                          <div className="min-h-0 flex-1">
+                            <CodeEditor
+                              value={gqlQuery}
+                              language="text"
+                              dark={isDark}
+                              resolvedKeys={resolvedKeySet}
+                              onChange={(val) => updateGql(val, gqlVars)}
+                            />
+                          </div>
+                        </div>
+                        <div className="flex min-h-0 flex-col gap-1">
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                            Variables (JSON)
+                          </span>
+                          <div className="min-h-0 flex-1">
+                            <CodeEditor
+                              value={gqlVars}
+                              language="json"
+                              dark={isDark}
+                              resolvedKeys={resolvedKeySet}
+                              onChange={(val) => updateGql(gqlQuery, val)}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="min-h-0 flex-1">
+                    <CodeEditor
+                      value={spec.body.raw}
+                      language={
+                        spec.body.language === "xml"
+                          ? "xml"
+                          : spec.body.language === "json"
+                          ? "json"
+                          : "text"
+                      }
+                      dark={isDark}
+                      resolvedKeys={resolvedKeySet}
+                      onChange={(raw) =>
+                        updateActiveSpec({
+                          body: {
+                            mode: "raw",
+                            raw,
+                            language:
+                              spec.body.mode === "raw" ? spec.body.language : "json",
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                )}
               </>
             )}
 
@@ -791,7 +892,41 @@ export function RequestPane() {
         )}
 
         {subTab === "extract" && (
-          <div className="space-y-2 text-xs">
+          <div className="space-y-3 text-xs">
+            <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="font-semibold text-[var(--text-primary)]">
+                  Request Chaining (Run Before Send)
+                </span>
+                {prerequisiteMap[spec.id] && (
+                  <button
+                    type="button"
+                    onClick={() => setPrerequisiteForRequest(spec.id, null)}
+                    className="text-[10px] text-rose-400 hover:underline"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <p className="mb-2 text-[11px] text-[var(--text-muted)]">
+                Optionally run a prerequisite request first (e.g. Login / Get Nonce) so its extracted variables are ready before this request executes.
+              </p>
+              <select
+                value={prerequisiteMap[spec.id] ?? ""}
+                onChange={(e) =>
+                  setPrerequisiteForRequest(spec.id, e.target.value || null)
+                }
+                className="h-7 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2 text-xs"
+              >
+                <option value="">None (run directly)</option>
+                {allCollectionRequests.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <p className="text-[var(--text-muted)]">
               Automatically extract response values into the active Environment (no JS required).
             </p>

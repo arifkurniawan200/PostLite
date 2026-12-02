@@ -100,6 +100,7 @@ interface AppStore {
   responseHistory: Record<string, ResponseSnapshot[]>;
   pinnedBaselines: Record<string, ResponseSnapshot>;
   markedNewFields: Record<string, string[]>;
+  prerequisiteMap: Record<string, string>;
   workspaceRoot: string;
   collections: LoadedCollectionFile[];
   environments: LoadedEnvironmentFile[];
@@ -137,6 +138,7 @@ interface AppStore {
   toggleMarkedNewField: (requestId: string, path: string) => void;
   markFieldsAsNew: (requestId: string, paths: string[]) => void;
   clearMarkedNewFields: (requestId: string) => void;
+  setPrerequisiteForRequest: (requestId: string, prereqId: string | null) => void;
   setImportExportOpen: (open: boolean, tab?: "import" | "export") => void;
   setEvidenceStudioOpen: (open: boolean) => void;
   openBatchEvidence: (title: string, scenarios: EvidenceScenarioInput[]) => void;
@@ -377,6 +379,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
       return {};
     }
   })(),
+  prerequisiteMap: (() => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem("postlite_prerequisites") : null;
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  })(),
   workspaceRoot: "",
   collections: [],
   environments: [],
@@ -540,6 +550,23 @@ export const useAppStore = create<AppStore>((set, get) => ({
         // ignore
       }
       return { markedNewFields: next };
+    }),
+  setPrerequisiteForRequest: (requestId, prereqId) =>
+    set((s) => {
+      const next = { ...s.prerequisiteMap };
+      if (!prereqId) {
+        delete next[requestId];
+      } else {
+        next[requestId] = prereqId;
+      }
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("postlite_prerequisites", JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return { prerequisiteMap: next };
     }),
 
   setImportExportOpen: (open, tab) =>
@@ -781,7 +808,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
       tabs,
       collections,
       automationMap,
-      getActiveVariables,
     } = get();
     const tab = tabs.find((t) => t.id === activeTabId);
     if (!tab) return;
@@ -793,8 +819,60 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }));
 
     try {
+      const { prerequisiteMap } = get();
+      const prereqId = prerequisiteMap[tab.spec.id];
+      if (prereqId && prereqId !== tab.spec.id) {
+        const findReqInItems = (
+          items: PostmanItem[]
+        ): PostmanItem | null => {
+          for (const it of items) {
+            if (!it.item && it.id === prereqId) return it;
+            if (it.item) {
+              const found = findReqInItems(it.item);
+              if (found) return found;
+            }
+          }
+          return null;
+        };
+
+        let prereqItem: PostmanItem | null = null;
+        let prereqColIdx: number | undefined = undefined;
+        for (let ci = 0; ci < collections.length; ci++) {
+          const hit = findReqInItems(collections[ci].collection.item);
+          if (hit) {
+            prereqItem = hit;
+            prereqColIdx = ci;
+            break;
+          }
+        }
+
+        if (prereqItem) {
+          const prereqSpec = postmanItemToRequestSpec(prereqItem);
+          const prereqCol =
+            prereqColIdx !== undefined ? collections[prereqColIdx]?.collection : null;
+          const prereqAuth = resolveEffectiveAuth(
+            prereqSpec.auth,
+            prereqCol,
+            prereqSpec.id
+          );
+          const prereqAuto = automationMap[prereqSpec.id] ?? {
+            extractors: [],
+            assertions: [],
+          };
+          const prereqRes = await sendHttpRequest({
+            spec: { ...prereqSpec, auth: prereqAuth.auth },
+            variables: get().getActiveVariables(prereqColIdx),
+            extractors: prereqAuto.extractors,
+            assertions: [],
+          });
+          for (const ext of prereqRes.extracted) {
+            await get().setVariableInActiveEnv(ext.variable, ext.value);
+          }
+        }
+      }
+
       const auto = automationMap[tab.spec.id] ?? { extractors: [], assertions: [] };
-      const vars = getActiveVariables(tab.collectionIndex);
+      const vars = get().getActiveVariables(tab.collectionIndex);
       const col =
         tab.collectionIndex !== undefined
           ? collections[tab.collectionIndex]?.collection

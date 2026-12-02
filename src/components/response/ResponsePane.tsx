@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   Bookmark,
+  Braces,
   CheckCircle2,
   Code2,
   Copy,
@@ -161,6 +162,7 @@ export function ResponsePane() {
   const [exampleName, setExampleName] = useState("");
   const [dismissedJwtBanner, setDismissedJwtBanner] = useState(false);
   const [snippetOpen, setSnippetOpen] = useState(false);
+  const [snippetMode, setSnippetMode] = useState<"code" | "types">("code");
   const [responseFilter, setResponseFilter] = useState("");
   const [diffSourceKey, setDiffSourceKey] = useState<string>("");
   const [onlyNewSchemaFilter, setOnlyNewSchemaFilter] = useState(false);
@@ -355,13 +357,54 @@ export function ResponsePane() {
     showToast(`Copied ${list.length} new field path(s)`);
   };
 
+  const prevDeltaMs =
+    resp && previousRun ? resp.timing.total_ms - previousRun.total_ms : null;
+
+  const latencyPoints = useMemo(() => {
+    const list = reqHistory.slice().reverse();
+    if (list.length < 2) return "";
+    const maxMs = Math.max(...list.map((h) => h.total_ms), 1);
+    const minMs = Math.min(...list.map((h) => h.total_ms), 0);
+    const span = Math.max(maxMs - minMs, 1);
+    return list
+      .map((h, i) => {
+        const x = (i / (list.length - 1)) * 44 + 2;
+        const y = 14 - ((h.total_ms - minMs) / span) * 11;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+  }, [reqHistory]);
+
+  const sseEvents = useMemo(() => {
+    if (!resp?.body) return [];
+    const ct = resp.headers.find((h) => h.key.toLowerCase() === "content-type")?.value ?? "";
+    const looksSse = ct.toLowerCase().includes("text/event-stream") || /^((event|id|data):)/m.test(resp.body);
+    if (!looksSse) return [];
+    const chunks = resp.body.split(/\r?\n\r?\n/).filter((c) => c.trim().length > 0);
+    const parsed: Array<{ event: string; id?: string; data: string }> = [];
+    for (const chunk of chunks) {
+      let event = "message";
+      let id: string | undefined;
+      const dataLines: string[] = [];
+      for (const line of chunk.split(/\r?\n/)) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("id:")) id = line.slice(3).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+      }
+      if (dataLines.length > 0) {
+        parsed.push({ event, id, data: dataLines.join("\n") });
+      }
+    }
+    return parsed;
+  }, [resp]);
+
   return (
     <section className="flex min-h-0 flex-col overflow-hidden bg-[var(--bg-base)] p-2.5">
       <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5 text-xs">
         <div className="flex items-center gap-4 font-medium">
           {(
             [
-              ["pretty", "Pretty"],
+              ["pretty", sseEvents.length > 0 ? `SSE (${sseEvents.length})` : "Pretty"],
               ["raw", "Raw"],
               ["headers", `Headers (${resp?.headers.length ?? 0})`],
               ["cookies", `Cookies (${resp?.cookies.length ?? 0})`],
@@ -399,9 +442,9 @@ export function ResponsePane() {
 
         <div className="flex items-center gap-1.5">
           {resp && (
-            <div className="tabular-nums text-[11px]">
+            <div className="flex items-center gap-1.5 tabular-nums text-[11px]">
               <span
-                className={`mr-2 rounded px-1.5 py-0.5 font-semibold ${
+                className={`rounded px-1.5 py-0.5 font-semibold ${
                   resp.status_code >= 200 && resp.status_code < 300
                     ? "bg-emerald-500/15 text-emerald-500"
                     : "bg-rose-500/15 text-rose-500"
@@ -410,18 +453,71 @@ export function ResponsePane() {
                 {resp.status_code} {resp.status_text}
               </span>
               <span className="text-[var(--text-muted)]">
-                {resp.timing.total_ms} ms &nbsp;|&nbsp; {(resp.size_bytes / 1024).toFixed(2)} KB
+                {resp.timing.total_ms} ms
+              </span>
+              {prevDeltaMs !== null && prevDeltaMs !== 0 && (
+                <span
+                  className={`text-[10px] font-medium ${
+                    prevDeltaMs < 0 ? "text-emerald-400" : "text-amber-400"
+                  }`}
+                  title="Latency delta vs previous run"
+                >
+                  ({prevDeltaMs > 0 ? `+${prevDeltaMs}` : prevDeltaMs} ms)
+                </span>
+              )}
+              {latencyPoints && (
+                <svg
+                  width="48"
+                  height="16"
+                  viewBox="0 0 48 16"
+                  className="rounded bg-[var(--bg-surface)] px-0.5"
+                  aria-label="Latency trend"
+                >
+                  <title>
+                    Latency trend (last {reqHistory.length} runs):{" "}
+                    {reqHistory
+                      .slice()
+                      .reverse()
+                      .map((h) => `${h.total_ms}ms`)
+                      .join(" → ")}
+                  </title>
+                  <polyline
+                    fill="none"
+                    stroke="#22d3ee"
+                    strokeWidth="1.5"
+                    points={latencyPoints}
+                  />
+                </svg>
+              )}
+              <span className="text-[var(--text-muted)]">
+                | {(resp.size_bytes / 1024).toFixed(2)} KB
               </span>
             </div>
           )}
 
           <button
-            onClick={() => setSnippetOpen(true)}
+            onClick={() => {
+              setSnippetMode("code");
+              setSnippetOpen(true);
+            }}
             className="flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] hover:bg-[var(--bg-hover)]"
             title="Code Snippets (JS, Go, Python, PHP, C#)"
           >
             <Code2 className="h-3 w-3" /> Code
           </button>
+
+          {resp && (
+            <button
+              onClick={() => {
+                setSnippetMode("types");
+                setSnippetOpen(true);
+              }}
+              className="flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+              title="Generate TypeScript, Zod, Go struct, or Pydantic types from response"
+            >
+              <Braces className="h-3 w-3" /> Types
+            </button>
+          )}
 
           <button
             onClick={handleCopyCurl}
@@ -682,17 +778,48 @@ export function ResponsePane() {
                 )}
 
                 <div className="min-h-0 flex-1">
-                  <CodeEditor
-                    value={displayedPrettyBody}
-                    readOnly
-                    language={
-                      displayedPrettyBody.trimStart().startsWith("<") ? "xml" : "json"
-                    }
-                    dark={isDark}
-                    highlightedLines={highlightedLines}
-                    changedLines={changedLines}
-                    scrollToLine={scrollToLine}
-                  />
+                  {sseEvents.length > 0 ? (
+                    <div className="h-full space-y-1.5 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 font-mono-code text-xs">
+                      {sseEvents
+                        .filter(
+                          (ev) =>
+                            !responseFilter.trim() ||
+                            ev.data.toLowerCase().includes(responseFilter.toLowerCase()) ||
+                            ev.event.toLowerCase().includes(responseFilter.toLowerCase())
+                        )
+                        .map((ev, idx) => (
+                          <div
+                            key={idx}
+                            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-base)] p-2"
+                          >
+                            <div className="mb-1 flex items-center justify-between text-[10px]">
+                              <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-semibold text-cyan-400">
+                                event: {ev.event}
+                              </span>
+                              <span className="text-[var(--text-muted)]">
+                                #{idx + 1}
+                                {ev.id ? ` · id: ${ev.id}` : ""}
+                              </span>
+                            </div>
+                            <pre className="whitespace-pre-wrap break-all text-[11px] text-[var(--text-primary)]">
+                              {ev.data}
+                            </pre>
+                          </div>
+                        ))}
+                    </div>
+                  ) : (
+                    <CodeEditor
+                      value={displayedPrettyBody}
+                      readOnly
+                      language={
+                        displayedPrettyBody.trimStart().startsWith("<") ? "xml" : "json"
+                      }
+                      dark={isDark}
+                      highlightedLines={highlightedLines}
+                      changedLines={changedLines}
+                      scrollToLine={scrollToLine}
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -1075,7 +1202,12 @@ export function ResponsePane() {
         )}
       </div>
 
-      <CodeSnippetModal open={snippetOpen} onClose={() => setSnippetOpen(false)} />
+      <CodeSnippetModal
+        open={snippetOpen}
+        onClose={() => setSnippetOpen(false)}
+        initialMode={snippetMode}
+        newPaths={allNewPaths}
+      />
     </section>
   );
 }

@@ -14,6 +14,7 @@ use postlite_core::evidence::exporters::{
     EvidenceBuildOptions, EvidenceDocument, EvidenceScenarioInput,
 };
 use postlite_core::http::execute_request;
+use postlite_core::mock::{start_mock_server, MockRoute, MockServerHandle, MockServerStatus};
 use postlite_core::models::{
     EnvironmentSpec, HistoryEntry, HttpRequestSpec, HttpResponseData, VariableMap,
 };
@@ -32,6 +33,7 @@ use tauri::Manager;
 pub struct AppState {
     pub store: Arc<SqliteStore>,
     pub workspace_root: Mutex<PathBuf>,
+    pub mock_server: tokio::sync::Mutex<Option<MockServerHandle>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -307,6 +309,57 @@ fn set_workspace_root(
     load_workspace(state)
 }
 
+#[tauri::command]
+async fn start_mock_server_cmd(
+    state: tauri::State<'_, AppState>,
+    port: u16,
+    routes: Vec<MockRoute>,
+) -> std::result::Result<MockServerStatus, String> {
+    let mut guard = state.mock_server.lock().await;
+    if let Some(mut existing) = guard.take() {
+        existing.stop();
+    }
+    let handle = start_mock_server(port, routes)
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = handle.status.clone();
+    *guard = Some(handle);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn stop_mock_server_cmd(
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<MockServerStatus, String> {
+    let mut guard = state.mock_server.lock().await;
+    if let Some(mut existing) = guard.take() {
+        existing.stop();
+    }
+    Ok(MockServerStatus {
+        running: false,
+        port: 0,
+        base_url: String::new(),
+        route_count: 0,
+    })
+}
+
+#[tauri::command]
+async fn get_mock_server_status_cmd(
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<MockServerStatus, String> {
+    let guard = state.mock_server.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        Ok(handle.status.clone())
+    } else {
+        Ok(MockServerStatus {
+            running: false,
+            port: 0,
+            base_url: String::new(),
+            route_count: 0,
+        })
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let data_dir = dirs::data_dir()
@@ -334,6 +387,7 @@ pub fn run() {
         .manage(AppState {
             store,
             workspace_root: Mutex::new(workspace_root),
+            mock_server: tokio::sync::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
@@ -364,6 +418,9 @@ pub fn run() {
             export_evidence_rich_html_cmd,
             export_evidence_docx_cmd,
             export_evidence_xlsx_cmd,
+            start_mock_server_cmd,
+            stop_mock_server_cmd,
+            get_mock_server_status_cmd,
         ])
         .setup(|app| {
             let _window = app.get_webview_window("main");
