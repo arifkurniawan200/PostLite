@@ -8,6 +8,11 @@ import { generateCodeSnippet } from "./codeGen";
 import { splitBaseUrlAndQueryParams } from "./variables";
 import { stripJsonc } from "./jsonc";
 import { generateTypesFromJson } from "./typeGen";
+import {
+  autoLayoutFlowGraph,
+  collectJsonPathsForQuickPick,
+  extractValueByPath,
+} from "./flowRunner";
 import type { HttpRequestSpec } from "@/types/postlite";
 
 describe("v0.3 utilities (Diff, CodeGen, URL Sync)", () => {
@@ -136,5 +141,29 @@ describe("v0.3 utilities (Diff, CodeGen, URL Sync)", () => {
     const pyOut = generateTypesFromJson(sample, "pydantic", "UserResp", newPaths);
     expect(pyOut).toContain("class UserResp(BaseModel):");
     expect(pyOut).toContain("role: str # [NEW]");
+  });
+
+  it("extracts mapped keys, collects quick-pick paths, and auto-layouts flow graph", () => {
+    const body = JSON.stringify({ data: { token: "abc123", items: [{ id: 99 }] } });
+    expect(extractValueByPath(body, [], "json_body", "$.data.token")).toBe("abc123");
+    expect(extractValueByPath(body, [], "json_body", "$.data.items[0].id")).toBe("99");
+    expect(
+      extractValueByPath("", [{ key: "X-Request-Id", value: "req-1" }], "header", "x-request-id")
+    ).toBe("req-1");
+
+    const paths = collectJsonPathsForQuickPick(body);
+    expect(paths).toContain("$.data.token");
+    expect(paths).toContain("$.data.items[0].id");
+
+    const laidOut = autoLayoutFlowGraph({
+      nodes: [
+        { id: "n1", requestId: "r1", x: 0, y: 0 },
+        { id: "n2", requestId: "r2", x: 0, y: 0 },
+      ],
+      edges: [
+        { id: "e1", fromNodeId: "n1", toNodeId: "n2", condition: "on_pass", mappings: [] },
+      ],
+    });
+    expect(laidOut.nodes[1].x).toBeGreaterThan(laidOut.nodes[0].x);
   });
 });

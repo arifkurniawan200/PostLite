@@ -46,6 +46,7 @@ import {
   resolveEffectiveAuth,
   toPlainVariableMap,
 } from "@/lib/variables";
+import type { FlowGraph } from "@/lib/flowRunner";
 
 export type SidebarSection = "collections" | "environments" | "history";
 export type ThemePreference = "system" | "dark" | "light";
@@ -101,6 +102,7 @@ interface AppStore {
   pinnedBaselines: Record<string, ResponseSnapshot>;
   markedNewFields: Record<string, string[]>;
   prerequisiteMap: Record<string, string>;
+  flowGraphs: Record<string, FlowGraph>;
   workspaceRoot: string;
   collections: LoadedCollectionFile[];
   environments: LoadedEnvironmentFile[];
@@ -139,6 +141,7 @@ interface AppStore {
   markFieldsAsNew: (requestId: string, paths: string[]) => void;
   clearMarkedNewFields: (requestId: string) => void;
   setPrerequisiteForRequest: (requestId: string, prereqId: string | null) => void;
+  saveFlowGraph: (flowKey: string, graph: FlowGraph) => void;
   setImportExportOpen: (open: boolean, tab?: "import" | "export") => void;
   setEvidenceStudioOpen: (open: boolean) => void;
   openBatchEvidence: (title: string, scenarios: EvidenceScenarioInput[]) => void;
@@ -387,6 +390,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
       return {};
     }
   })(),
+  flowGraphs: (() => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem("postlite_flow_graphs") : null;
+      return raw ? (JSON.parse(raw) as Record<string, FlowGraph>) : {};
+    } catch {
+      return {};
+    }
+  })(),
   workspaceRoot: "",
   collections: [],
   environments: [],
@@ -567,6 +578,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
         // ignore
       }
       return { prerequisiteMap: next };
+    }),
+  saveFlowGraph: (flowKey, graph) =>
+    set((s) => {
+      const next = { ...s.flowGraphs, [flowKey]: graph };
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("postlite_flow_graphs", JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return { flowGraphs: next };
     }),
 
   setImportExportOpen: (open, tab) =>
