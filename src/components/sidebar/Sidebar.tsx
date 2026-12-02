@@ -393,15 +393,15 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="flex h-full w-full flex-col bg-[var(--bg-surface)]">
+    <aside className="flex h-full w-full flex-col bg-transparent">
       {/* Section Tabs */}
-      <div className="grid grid-cols-3 border-b border-[var(--border-subtle)] text-xs">
+      <div className="m-2 grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)]/55 p-1 text-xs">
         <button
           onClick={() => setSidebarSection("collections")}
-          className={`flex items-center justify-center gap-1 py-2 font-medium ${
+          className={`flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
             sidebarSection === "collections"
-              ? "border-b-2 border-[var(--accent)] text-[var(--text-primary)]"
-              : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           <FolderTree className="h-3.5 w-3.5" />
@@ -409,10 +409,10 @@ export function Sidebar() {
         </button>
         <button
           onClick={() => setSidebarSection("environments")}
-          className={`flex items-center justify-center gap-1 py-2 font-medium ${
+          className={`flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
             sidebarSection === "environments"
-              ? "border-b-2 border-[var(--accent)] text-[var(--text-primary)]"
-              : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           <Globe className="h-3.5 w-3.5" />
@@ -420,10 +420,10 @@ export function Sidebar() {
         </button>
         <button
           onClick={() => setSidebarSection("history")}
-          className={`flex items-center justify-center gap-1 py-2 font-medium ${
+          className={`flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
             sidebarSection === "history"
-              ? "border-b-2 border-[var(--accent)] text-[var(--text-primary)]"
-              : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
           <History className="h-3.5 w-3.5" />

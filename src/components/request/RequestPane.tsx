@@ -272,8 +272,8 @@ export function RequestPane() {
     effectiveAuth.auth.type !== "none" && effectiveAuth.auth.type !== "inherit";
 
   return (
-    <section className="flex min-h-0 flex-col overflow-hidden bg-[var(--bg-base)] p-2.5">
-      <div className="mb-2 flex shrink-0 items-center gap-4 border-b border-[var(--border-subtle)] text-xs font-medium">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent p-3">
+      <div className="mb-2.5 flex shrink-0 flex-wrap items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)]/50 p-1 text-xs font-medium">
         {(
           [
             ["params", `Params (${spec.query_params.filter((q) => q.enabled).length})`],
@@ -289,9 +289,9 @@ export function RequestPane() {
           <button
             key={key}
             onClick={() => setSubTab(key)}
-            className={`pb-1.5 ${
+            className={`rounded-lg px-2.5 py-1 transition ${
               subTab === key
-                ? "border-b-2 border-[var(--accent)] text-[var(--text-primary)]"
+                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >

@@ -399,9 +399,9 @@ export function ResponsePane() {
   }, [resp]);
 
   return (
-    <section className="flex min-h-0 flex-col overflow-hidden bg-[var(--bg-base)] p-2.5">
-      <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5 text-xs">
-        <div className="flex items-center gap-4 font-medium">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent p-3">
+      <div className="mb-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)]/50 p-1 text-xs font-medium">
           {(
             [
               ["pretty", sseEvents.length > 0 ? `SSE (${sseEvents.length})` : "Pretty"],
@@ -416,21 +416,21 @@ export function ResponsePane() {
             <button
               key={key}
               onClick={() => setSubTab(key)}
-              className={`flex items-center gap-1.5 pb-1 ${
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
                 subTab === key
-                  ? "border-b-2 border-[var(--accent)] text-[var(--text-primary)]"
+                  ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               <span>{label}</span>
               {(key === "pretty" || key === "schema") && allNewPaths.size > 0 && (
-                <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[10px] font-semibold text-emerald-400">
+                <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-400">
                   +{allNewPaths.size}
                 </span>
               )}
               {key === "diff" && contractDriftCount > 0 && (
                 <span
-                  className="rounded bg-amber-500/20 px-1 py-0.2 text-[10px] font-semibold text-amber-400"
+                  className="rounded-full bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-amber-400"
                   title="Contract drift detected vs Saved Example"
                 >
                   {contractDriftCount}
