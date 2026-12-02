@@ -241,7 +241,7 @@ export function VariableInput({
         <div
           onMouseEnter={openPopover}
           onMouseLeave={scheduleClosePopover}
-          className="absolute left-0 top-full z-50 mt-1 w-[420px] max-w-[90vw] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 text-xs shadow-2xl"
+          className="absolute left-0 top-full z-50 mt-1.5 w-[420px] max-w-[90vw] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-base)]/95 p-3 text-xs shadow-2xl backdrop-blur-xl"
         >
           <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             <span>Variables in this field</span>
@@ -376,7 +376,7 @@ export function VariableInput({
 
       {/* {{ Autocomplete Dropdown */}
       {autocompleteFilter !== null && autocompleteItems.length > 0 && (
-        <div className="absolute left-0 top-full z-50 mt-1 max-h-56 w-80 overflow-y-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 text-xs shadow-2xl">
+        <div className="absolute left-0 top-full z-50 mt-1.5 max-h-56 w-80 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-base)]/95 p-1 text-xs shadow-2xl backdrop-blur-xl">
           <div className="px-2 py-1 text-[10px] font-semibold uppercase text-[var(--text-muted)]">
             Insert Variable
           </div>

@@ -370,7 +370,7 @@ export function App() {
 
         <main className="flex min-w-0 flex-1 flex-col gap-2">
           {/* Top Workspace Card: Tab Bar + Request Title + URL Bar */}
-          <div className="bento-panel flex shrink-0 flex-col overflow-hidden">
+          <div className="bento-panel relative z-20 flex shrink-0 flex-col">
             {/* Tab Bar */}
             <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] px-2">
               {tabs.map((tab) => {

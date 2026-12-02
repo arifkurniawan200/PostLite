@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 import {
   autoLayoutFlowGraph,
-  buildDefaultFlowGraph,
   collectJsonPathsForQuickPick,
   type FlowCondition,
   type FlowEdge,
@@ -897,13 +896,15 @@ export function FlowRunnerCanvas({
             <button
               type="button"
               onClick={() => {
-                onChange(buildDefaultFlowGraph(leafItems));
+                onChange({ nodes: [], edges: [] });
                 setSelectedEdgeId(null);
                 setSelectedNodeId(null);
+                setQuickPicker(null);
               }}
               className="flex items-center gap-1 rounded-full px-2.5 py-0.5 hover:bg-slate-800"
+              title="Clear all nodes and connections from canvas"
             >
-              <RotateCcw className="h-3 w-3 text-slate-400" /> Reset
+              <RotateCcw className="h-3 w-3 text-rose-400" /> Clear
             </button>
           </div>
         </div>
