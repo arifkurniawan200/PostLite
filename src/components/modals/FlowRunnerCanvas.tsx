@@ -6,6 +6,7 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -63,12 +64,25 @@ export function FlowRunnerCanvas({
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [librarySearch, setLibrarySearch] = useState("");
+  const [quickPicker, setQuickPicker] = useState<{
+    x: number;
+    y: number;
+    fromNodeId?: string;
+  } | null>(null);
+  const [pickerSearch, setPickerSearch] = useState("");
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [draggingNode, setDraggingNode] = useState<{
     id: string;
     offsetX: number;
     offsetY: number;
+  } | null>(null);
+  const [panning, setPanning] = useState<{
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
   } | null>(null);
   const [connecting, setConnecting] = useState<{
     fromNodeId: string;
@@ -84,6 +98,32 @@ export function FlowRunnerCanvas({
     }
     return map;
   }, [leafItems]);
+
+  const filteredLibrary = useMemo(() => {
+    const q = librarySearch.trim().toLowerCase();
+    if (!q) return leafItems;
+    return leafItems.filter((it) => {
+      const spec = postmanItemToRequestSpec(it);
+      return (
+        it.name.toLowerCase().includes(q) ||
+        spec.method.toLowerCase().includes(q) ||
+        spec.url.toLowerCase().includes(q)
+      );
+    });
+  }, [leafItems, librarySearch]);
+
+  const filteredPickerItems = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    if (!q) return leafItems;
+    return leafItems.filter((it) => {
+      const spec = postmanItemToRequestSpec(it);
+      return (
+        it.name.toLowerCase().includes(q) ||
+        spec.method.toLowerCase().includes(q) ||
+        spec.url.toLowerCase().includes(q)
+      );
+    });
+  }, [leafItems, pickerSearch]);
 
   const selectedEdge = useMemo(
     () => graph.edges.find((e) => e.id === selectedEdgeId) ?? null,
@@ -115,6 +155,11 @@ export function FlowRunnerCanvas({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (panning && canvasRef.current) {
+      canvasRef.current.scrollLeft = panning.scrollLeft - (e.clientX - panning.startX);
+      canvasRef.current.scrollTop = panning.scrollTop - (e.clientY - panning.startY);
+      return;
+    }
     const pt = getCanvasCoords(e.clientX, e.clientY);
     if (draggingNode) {
       const nextX = Math.max(16, Math.round(pt.x - draggingNode.offsetX));
@@ -131,8 +176,18 @@ export function FlowRunnerCanvas({
   };
 
   const handlePointerUp = () => {
+    if (panning) setPanning(null);
     if (draggingNode) setDraggingNode(null);
-    if (connecting) setConnecting(null);
+    if (connecting) {
+      // Dropped wire onto empty canvas -> open Quick Endpoint Picker at drop point
+      setQuickPicker({
+        x: Math.max(24, Math.round(connecting.x)),
+        y: Math.max(24, Math.round(connecting.y - NODE_H / 2)),
+        fromNodeId: connecting.fromNodeId,
+      });
+      setPickerSearch("");
+      setConnecting(null);
+    }
   };
 
   const completeConnection = (toNodeId: string) => {
@@ -212,15 +267,35 @@ export function FlowRunnerCanvas({
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden text-xs">
       {/* Left Palette: Flow Library */}
-      <aside className="flex w-52 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-base)]">
+      <aside className="flex w-56 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-base)]">
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2 text-[11px] font-semibold text-[var(--text-secondary)]">
           <span>Flow Library</span>
           <span className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
-            {leafItems.length}
+            {filteredLibrary.length}
           </span>
         </div>
+        <div className="border-b border-[var(--border-subtle)] p-2">
+          <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1">
+            <Search className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+            <input
+              value={librarySearch}
+              onChange={(e) => setLibrarySearch(e.target.value)}
+              placeholder="Search endpoint..."
+              className="w-full bg-transparent text-[11px] outline-none placeholder:text-[var(--text-muted)]"
+            />
+            {librarySearch && (
+              <button
+                type="button"
+                onClick={() => setLibrarySearch("")}
+                className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
         <div className="flex-1 space-y-1.5 overflow-y-auto p-2">
-          {leafItems.map((it) => {
+          {filteredLibrary.map((it) => {
             const spec = postmanItemToRequestSpec(it);
             return (
               <div
@@ -267,6 +342,28 @@ export function FlowRunnerCanvas({
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[#0b101b]">
         <div
           ref={canvasRef}
+          onPointerDown={(e) => {
+            if (e.target !== e.currentTarget && !(e.target as HTMLElement).dataset.canvasBg) {
+              return;
+            }
+            setPanning({
+              startX: e.clientX,
+              startY: e.clientY,
+              scrollLeft: canvasRef.current?.scrollLeft ?? 0,
+              scrollTop: canvasRef.current?.scrollTop ?? 0,
+            });
+          }}
+          onDoubleClick={(e) => {
+            if ((e.target as HTMLElement).closest("[data-node-card],[data-edge-lbl],[data-quick-picker]")) {
+              return;
+            }
+            const pt = getCanvasCoords(e.clientX, e.clientY);
+            setQuickPicker({
+              x: Math.max(24, Math.round(pt.x)),
+              y: Math.max(24, Math.round(pt.y)),
+            });
+            setPickerSearch("");
+          }}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onDragOver={(e) => e.preventDefault()}
@@ -281,10 +378,12 @@ export function FlowRunnerCanvas({
           onClick={() => {
             setSelectedEdgeId(null);
             setSelectedNodeId(null);
+            setQuickPicker(null);
           }}
-          className="relative flex-1 overflow-auto bg-[linear-gradient(to_right,rgba(148,163,184,0.06)_1px,transparent_1px),linear-gradient(to_bottom,rgba(148,163,184,0.06)_1px,transparent_1px)] [background-size:24px_24px]"
+          className="relative flex-1 cursor-grab overflow-auto bg-[linear-gradient(to_right,rgba(148,163,184,0.06)_1px,transparent_1px),linear-gradient(to_bottom,rgba(148,163,184,0.06)_1px,transparent_1px)] [background-size:24px_24px] active:cursor-grabbing"
         >
           <div
+            data-canvas-bg="1"
             style={{
               width: canvasWidth * zoom,
               height: canvasHeight * zoom,
@@ -530,6 +629,8 @@ export function FlowRunnerCanvas({
                 return (
                   <div
                     key={node.id}
+                    data-node-card="1"
+                    onClick={(e) => e.stopPropagation()}
                     style={{ left: node.x, top: node.y, width: NODE_W, height: NODE_H }}
                     onPointerDown={(e) => {
                       if ((e.target as HTMLElement).closest("[data-port],[data-btn]")) return;
@@ -644,6 +745,102 @@ export function FlowRunnerCanvas({
                   </div>
                 );
               })}
+
+              {/* Floating Quick Endpoint Search Picker (from wire-drop or double-click) */}
+              {quickPicker && (
+                <div
+                  data-quick-picker="1"
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  style={{ left: quickPicker.x, top: quickPicker.y }}
+                  className="absolute z-30 w-64 overflow-hidden rounded-xl border border-cyan-500/50 bg-[#0f172a]/95 shadow-2xl backdrop-blur"
+                >
+                  <div className="flex items-center gap-1.5 border-b border-slate-700/80 px-2.5 py-2">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                    <input
+                      autoFocus
+                      value={pickerSearch}
+                      onChange={(e) => setPickerSearch(e.target.value)}
+                      placeholder={
+                        quickPicker.fromNodeId
+                          ? "Connect to endpoint (search)..."
+                          : "Add endpoint (search)..."
+                      }
+                      className="w-full bg-transparent text-[11px] text-slate-100 outline-none placeholder:text-slate-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setQuickPicker(null)}
+                      className="text-slate-400 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="max-h-52 space-y-0.5 overflow-y-auto p-1.5">
+                    {filteredPickerItems.length === 0 ? (
+                      <div className="px-2 py-3 text-center text-[11px] text-slate-400">
+                        No matching endpoints
+                      </div>
+                    ) : (
+                      filteredPickerItems.map((it) => {
+                        const spec = postmanItemToRequestSpec(it);
+                        return (
+                          <button
+                            key={spec.id}
+                            type="button"
+                            onClick={() => {
+                              const newNode: FlowNode = {
+                                id: `node-${crypto.randomUUID().slice(0, 8)}`,
+                                requestId: spec.id,
+                                x: Math.max(16, quickPicker.x),
+                                y: Math.max(16, quickPicker.y),
+                              };
+                              const nextNodes = [...graph.nodes, newNode];
+                              if (quickPicker.fromNodeId) {
+                                const newEdge: FlowEdge = {
+                                  id: `edge-${crypto.randomUUID().slice(0, 8)}`,
+                                  fromNodeId: quickPicker.fromNodeId,
+                                  toNodeId: newNode.id,
+                                  condition: "on_pass",
+                                  mappings: [],
+                                };
+                                onChange({
+                                  nodes: nextNodes,
+                                  edges: [...graph.edges, newEdge],
+                                });
+                                setSelectedEdgeId(newEdge.id);
+                                setSelectedNodeId(null);
+                              } else {
+                                onChange({ ...graph, nodes: nextNodes });
+                                setSelectedNodeId(newNode.id);
+                                setSelectedEdgeId(null);
+                              }
+                              setQuickPicker(null);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-slate-800"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate text-[11px] font-medium text-slate-100">
+                                {it.name}
+                              </div>
+                              <div className="truncate font-mono-code text-[9px] text-slate-400">
+                                {spec.url}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded border px-1 py-0.2 font-mono-code text-[9px] font-bold ${methodBadgeStyle(
+                                spec.method
+                              )}`}
+                            >
+                              {spec.method}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -651,6 +848,20 @@ export function FlowRunnerCanvas({
         {/* Floating Bottom Pill Toolbar */}
         <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2">
           <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-[#111827]/90 px-3 py-1.5 text-[11px] text-slate-200 shadow-xl backdrop-blur">
+            <button
+              type="button"
+              onClick={() => {
+                const cx = ((canvasRef.current?.scrollLeft ?? 0) + 220) / zoom;
+                const cy = ((canvasRef.current?.scrollTop ?? 0) + 120) / zoom;
+                setQuickPicker({ x: Math.round(cx), y: Math.round(cy) });
+                setPickerSearch("");
+              }}
+              className="flex items-center gap-1 rounded-full bg-cyan-500/20 px-2.5 py-0.5 font-medium text-cyan-300 hover:bg-cyan-500/30"
+              title="Search & add endpoint (or double-click empty canvas)"
+            >
+              <Plus className="h-3 w-3" /> Add Step
+            </button>
+            <div className="mx-0.5 h-3.5 w-px bg-slate-700" />
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.1).toFixed(2)))}
@@ -751,6 +962,20 @@ export function FlowRunnerCanvas({
                 </select>
               </div>
 
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                  Status Code Rule (optional)
+                </label>
+                <input
+                  value={selectedEdge.statusMatch ?? ""}
+                  onChange={(e) =>
+                    updateEdge(selectedEdge.id, { statusMatch: e.target.value })
+                  }
+                  placeholder="e.g. 200, 201 or 2xx"
+                  className="h-7 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono-code text-[11px] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
@@ -795,7 +1020,7 @@ export function FlowRunnerCanvas({
                             const next = [...selectedEdge.mappings];
                             next[idx] = {
                               ...m,
-                              source: e.target.value as "json_body" | "header",
+                              source: e.target.value as "json_body" | "header" | "status_code",
                             };
                             updateEdge(selectedEdge.id, { mappings: next });
                           }}
@@ -803,6 +1028,7 @@ export function FlowRunnerCanvas({
                         >
                           <option value="json_body">JSONPath</option>
                           <option value="header">Header</option>
+                          <option value="status_code">Status Code</option>
                         </select>
                         <button
                           type="button"

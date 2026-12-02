@@ -231,6 +231,7 @@ export function RunnerModal() {
       }));
 
       let passed = false;
+      let respStatusCode: number | undefined = undefined;
       let respBody = "";
       let respHeaders: Array<{ key: string; value: string }> = [];
 
@@ -254,6 +255,7 @@ export function RunnerModal() {
             ? res.response.status_code < 400
             : res.assertions.every((a) => a.passed);
 
+        respStatusCode = res.response.status_code;
         respBody = res.response.body;
         respHeaders = res.response.headers;
 
@@ -292,16 +294,35 @@ export function RunnerModal() {
       // Traverse matching outgoing edges & extract mapped keys for next nodes
       const outgoingEdges = currentGraph.edges.filter((e) => e.fromNodeId === nodeId);
       for (const edge of outgoingEdges) {
-        const shouldFollow =
+        let shouldFollow =
           edge.condition === "always" ||
           (edge.condition === "on_pass" && passed) ||
           (edge.condition === "on_fail" && !passed);
 
+        if (shouldFollow && edge.statusMatch?.trim()) {
+          const rule = edge.statusMatch.trim().toLowerCase();
+          if (respStatusCode === undefined) {
+            shouldFollow = false;
+          } else if (rule.endsWith("xx") && rule.length === 3) {
+            shouldFollow = Math.floor(respStatusCode / 100) === Number(rule[0]);
+          } else {
+            const allowed = rule.split(",").map((s) => Number(s.trim()));
+            shouldFollow = allowed.includes(respStatusCode);
+          }
+        }
+
         if (!shouldFollow) continue;
 
         for (const m of edge.mappings) {
-          if (!m.targetVar.trim() || !m.expression.trim()) continue;
-          const val = extractValueByPath(respBody, respHeaders, m.source, m.expression);
+          if (!m.targetVar.trim()) continue;
+          if (m.source !== "status_code" && !m.expression.trim()) continue;
+          const val = extractValueByPath(
+            respBody,
+            respHeaders,
+            m.source,
+            m.expression,
+            respStatusCode
+          );
           if (val !== null) {
             await setVariableInActiveEnv(m.targetVar.trim(), val);
           }

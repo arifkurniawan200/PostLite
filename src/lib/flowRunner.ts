@@ -5,7 +5,7 @@ export type FlowCondition = "on_pass" | "always" | "on_fail";
 
 export interface FlowEdgeMapping {
   id: string;
-  source: "json_body" | "header";
+  source: "json_body" | "header" | "status_code";
   expression: string;
   targetVar: string;
 }
@@ -22,6 +22,7 @@ export interface FlowEdge {
   fromNodeId: string;
   toNodeId: string;
   condition: FlowCondition;
+  statusMatch?: string;
   mappings: FlowEdgeMapping[];
 }
 
@@ -33,9 +34,14 @@ export interface FlowGraph {
 export function extractValueByPath(
   body: string,
   headers: Array<{ key: string; value: string }>,
-  source: "json_body" | "header",
-  expression: string
+  source: "json_body" | "header" | "status_code",
+  expression: string,
+  statusCode?: number
 ): string | null {
+  if (source === "status_code") {
+    return statusCode !== undefined ? String(statusCode) : null;
+  }
+
   const expr = expression.trim();
   if (!expr) return null;
 
