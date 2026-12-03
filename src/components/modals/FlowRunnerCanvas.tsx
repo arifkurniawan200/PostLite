@@ -19,13 +19,26 @@ import {
   type FlowNode,
 } from "@/lib/flowRunner";
 import { postmanItemToRequestSpec } from "@/lib/postmanClient";
-import type { HttpRequestSpec, PostmanItem } from "@/types/postlite";
+import type { HttpRequestSpec, HttpResponseData, PostmanItem } from "@/types/postlite";
 import type { ResponseSnapshot } from "@/stores/appStore";
 
 export interface NodeRunState {
   status: "pending" | "running" | "pass" | "fail" | "error";
   statusCode?: number;
   durationMs?: number;
+  error?: string;
+}
+
+export interface NodeRunDetail {
+  id: string;
+  name: string;
+  spec: HttpRequestSpec;
+  status: "pending" | "running" | "pass" | "fail" | "error";
+  response?: HttpResponseData;
+  resolvedUrl?: string;
+  resolvedHeaders?: Array<{ key: string; value: string }>;
+  resolvedBody?: string;
+  extractedVars?: Array<{ variable: string; value: string }>;
   error?: string;
 }
 
@@ -51,6 +64,7 @@ export function FlowRunnerCanvas({
   graph,
   onChange,
   nodeStates,
+  nodeRunDetails,
   activeEdgeIds,
   responseHistory,
 }: {
@@ -58,12 +72,14 @@ export function FlowRunnerCanvas({
   graph: FlowGraph;
   onChange: (next: FlowGraph) => void;
   nodeStates: Record<string, NodeRunState>;
+  nodeRunDetails?: Record<string, NodeRunDetail>;
   activeEdgeIds: Set<string>;
   responseHistory: Record<string, ResponseSnapshot[]>;
 }) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [librarySearch, setLibrarySearch] = useState("");
+  const [nodeInspectorTab, setNodeInspectorTab] = useState<"response" | "request" | "extracted">("response");
   const [quickPicker, setQuickPicker] = useState<{
     x: number;
     y: number;
@@ -1107,30 +1123,159 @@ export function FlowRunnerCanvas({
               </div>
             </div>
           ) : selectedNode ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
-                <span className="font-semibold">Request Node</span>
-                <button
-                  type="button"
-                  onClick={() => removeNode(selectedNode.id)}
-                  className="rounded p-1 text-rose-400 hover:bg-rose-500/10"
-                  title="Remove node"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="rounded-lg bg-[var(--bg-surface)] p-2.5 text-[11px]">
-                <div className="font-semibold">
-                  {specById.get(selectedNode.requestId)?.item.name}
+            (() => {
+              const detail = nodeRunDetails?.[selectedNode.id];
+              const formatPretty = (raw: string) => {
+                try {
+                  return JSON.stringify(JSON.parse(raw), null, 2);
+                } catch {
+                  return raw;
+                }
+              };
+              return (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+                    <span className="font-semibold">Request Node</span>
+                    <button
+                      type="button"
+                      onClick={() => removeNode(selectedNode.id)}
+                      className="rounded p-1 text-rose-400 hover:bg-rose-500/10"
+                      title="Remove node"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="rounded-lg bg-[var(--bg-surface)] p-2.5 text-[11px]">
+                    <div className="font-semibold">
+                      {specById.get(selectedNode.requestId)?.item.name}
+                    </div>
+                    <div className="mt-1 break-all font-mono-code text-[10px] text-[var(--text-muted)]">
+                      {detail?.resolvedUrl ?? specById.get(selectedNode.requestId)?.spec.url}
+                    </div>
+                  </div>
+
+                  {detail ? (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[10px] font-medium">
+                        {(["response", "request", "extracted"] as const).map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setNodeInspectorTab(t)}
+                            className={`rounded-md py-1 capitalize ${
+                              nodeInspectorTab === t
+                                ? "bg-[var(--accent)] text-slate-950 font-semibold"
+                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {t === "extracted"
+                              ? `Vars (${detail.extractedVars?.length ?? 0})`
+                              : t}
+                          </button>
+                        ))}
+                      </div>
+
+                      {nodeInspectorTab === "response" && (
+                        <div className="space-y-1.5 text-[11px]">
+                          {detail.error ? (
+                            <div className="rounded border border-rose-500/40 bg-rose-500/10 p-2 font-mono-code text-rose-300">
+                              {detail.error}
+                            </div>
+                          ) : detail.response ? (
+                            <>
+                              <div className="flex items-center justify-between text-[10px]">
+                                <span
+                                  className={`rounded px-1.5 py-0.5 font-semibold ${
+                                    detail.status === "pass"
+                                      ? "bg-emerald-500/20 text-emerald-300"
+                                      : "bg-rose-500/20 text-rose-300"
+                                  }`}
+                                >
+                                  {detail.response.status_code} {detail.response.status_text}
+                                </span>
+                                <span className="font-mono-code text-[var(--text-muted)]">
+                                  {detail.response.timing.total_ms} ms
+                                </span>
+                              </div>
+                              <pre className="max-h-64 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 font-mono-code text-[10px] text-[var(--text-primary)]">
+                                {formatPretty(detail.response.body)}
+                              </pre>
+                            </>
+                          ) : (
+                            <p className="text-[var(--text-muted)]">Not executed yet.</p>
+                          )}
+                        </div>
+                      )}
+
+                      {nodeInspectorTab === "request" && (
+                        <div className="space-y-2 text-[10px]">
+                          <div>
+                            <div className="mb-0.5 font-semibold text-[var(--text-secondary)]">
+                              Resolved URL
+                            </div>
+                            <div className="break-all rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 font-mono-code">
+                              {detail.spec.method} {detail.resolvedUrl ?? detail.spec.url}
+                            </div>
+                          </div>
+                          {detail.resolvedHeaders && detail.resolvedHeaders.length > 0 && (
+                            <div>
+                              <div className="mb-0.5 font-semibold text-[var(--text-secondary)]">
+                                Headers ({detail.resolvedHeaders.length})
+                              </div>
+                              <div className="max-h-28 space-y-0.5 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 font-mono-code">
+                                {detail.resolvedHeaders.map((h, i) => (
+                                  <div key={i} className="truncate">
+                                    <span className="text-cyan-300">{h.key}:</span> {h.value}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          {detail.resolvedBody && (
+                            <div>
+                              <div className="mb-0.5 font-semibold text-[var(--text-secondary)]">
+                                Body
+                              </div>
+                              <pre className="max-h-40 overflow-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 font-mono-code">
+                                {formatPretty(detail.resolvedBody)}
+                              </pre>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {nodeInspectorTab === "extracted" && (
+                        <div className="space-y-1.5 text-[10px]">
+                          {!detail.extractedVars || detail.extractedVars.length === 0 ? (
+                            <p className="text-[var(--text-muted)]">
+                              No variables extracted from this step. Add mappings on the outgoing branch line or in the Extract tab.
+                            </p>
+                          ) : (
+                            detail.extractedVars.map((ev, i) => (
+                              <div
+                                key={i}
+                                className="rounded border border-emerald-500/30 bg-emerald-500/10 p-1.5 font-mono-code"
+                              >
+                                <div className="font-semibold text-emerald-300">
+                                  {`{{${ev.variable}}}`}
+                                </div>
+                                <div className="mt-0.5 break-all text-[var(--text-secondary)]">
+                                  {ev.value}
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Run Flow to inspect live Request, Response &amp; Extracted Variables here. Drag the cyan dot on the right to connect to the next step.
+                    </p>
+                  )}
                 </div>
-                <div className="mt-1 break-all font-mono-code text-[10px] text-[var(--text-muted)]">
-                  {specById.get(selectedNode.requestId)?.spec.url}
-                </div>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Drag the cyan dot on the right side of this card to another card to create an On Pass / On Fail branch and map keys.
-              </p>
-            </div>
+              );
+            })()
           ) : null}
         </aside>
       )}
